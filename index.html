@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Reader (offline)</title>
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  :root{--bg:#1e1e24;--fg:#e6e6e6;--hl:#3d5a80;--hlfg:#fff;--dim:#8a8a94;--bar:#2a2a32;--size:22px}
+  body.light{--bg:#fbf8f1;--fg:#222;--hl:#ffe08a;--hlfg:#000;--dim:#777;--bar:#ece6d8}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:-apple-system,Helvetica,Arial,sans-serif}
+  #app{display:flex;flex-direction:column;height:100%;height:100dvh}
+  .bar{background:var(--bar);padding:8px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-top:max(8px,env(safe-area-inset-top))}
+  button,select{font:inherit;font-size:16px;padding:10px 14px;border-radius:10px;border:0;background:var(--bg);color:var(--fg)}
+  button.main{background:var(--hl);color:var(--hlfg);min-width:96px;font-weight:600}
+  label{font-size:14px;display:flex;align-items:center;gap:6px}
+  input[type=range]{width:110px}
+  #text,#view{flex:1;overflow:auto;padding:20px max(18px,env(safe-area-inset-left));font-size:var(--size);line-height:1.6;white-space:pre-wrap;word-wrap:break-word}
+  #text{width:100%;border:0;outline:0;background:var(--bg);color:var(--fg);resize:none;font-family:inherit}
+  #view{display:none}
+  .s{border-radius:6px;cursor:pointer}
+  body.focus.reading .s{color:var(--dim)}
+  .s.cur{background:var(--hl);color:var(--hlfg)!important}
+  #status{font-size:13px;opacity:.7;margin-left:auto}
+  #lock{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;background:var(--bg)}
+</style>
+</head>
+<body class="focus">
+<div id="app">
+  <div class="bar">
+    <button class="main" id="play">▶ Play</button>
+    <button id="prev">⏮</button><button id="next">⏭</button><button id="stop">■</button>
+    <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="paste">Paste</button><button id="edit">Edit</button>
+    <label>Speed <input type="range" id="speed" min="0.6" max="2.2" step="0.1" value="1"><span id="spv">1.0×</span></label>
+    <select id="voice"><option>af_heart</option></select>
+    <button id="fm">A−</button><button id="fp">A+</button>
+    <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
+    <label><input type="checkbox" id="focus" checked> Dim</label>
+    <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span>
+  </div>
+  <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
+  <div id="view"></div>
+</div>
+<audio id="au" playsinline></audio>
+<script>
+const $=id=>document.getElementById(id);
+const VOICES=["af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis"];
+const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
+const save=()=>localStorage.setItem('prefs',JSON.stringify(prefs));
+
+let sents=[],cur=-1,gen=0,playing=false,paused=false,cache=new Map();
+let loading=false,waiting=false,pageAt=[];
+const au=$('au');
+
+function applyPrefs(){
+  document.documentElement.style.setProperty('--size',prefs.size+'px');
+  document.body.classList.toggle('light',prefs.theme==='light');
+  document.body.classList.toggle('focus',prefs.focus);
+  $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;
+  $('speed').value=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';
+  au.playbackRate=prefs.speed;
+}
+applyPrefs();
+$('text').value=prefs.text;
+
+function split(text){
+  const out=[];
+  if('Segmenter' in Intl){
+    for(const s of new Intl.Segmenter('en',{granularity:'sentence'}).segment(text))
+      out.push({start:s.index,end:s.index+s.segment.length});
+  }else{
+    const re=/[^.!?\n]+[.!?]*["')\]]*\s*|\n+/g;let m;
+    while((m=re.exec(text)))out.push({start:m.index,end:m.index+m[0].length});
+  }
+  return out.map(o=>({...o,t:text.slice(o.start,o.end).trim()})).filter(o=>o.t&&/[\p{L}\p{N}]/u.test(o.t));
+}
+
+function render(text){
+  const v=$('view');v.textContent='';let pos=0;
+  sents.forEach((s,i)=>{
+    if(s.start>pos)v.append(text.slice(pos,s.start));
+    const sp=document.createElement('span');sp.className='s';sp.dataset.i=i;
+    sp.textContent=text.slice(s.start,s.end);v.append(sp);pos=s.end;
+  });
+  if(pos<text.length)v.append(text.slice(pos));
+}
+
+function showReading(on){
+  $('text').style.display=on?'none':'block';
+  $('view').style.display=on?'block':'none';
+  document.body.classList.toggle('reading',on);
+}
+
+const worker=new Worker('worker.js'+location.search,{type:'module'});
+let wid=0;const pend=new Map();let modelReady=false;
+worker.onmessage=e=>{const p=pend.get(e.data.id);if(!p)return;pend.delete(e.data.id);
+  e.data.ok?p.res(e.data):p.rej(new Error(e.data.error||'Voice error'));};
+worker.onerror=e=>{$('status').textContent='Voice failed to load: '+(e.message||'see console');};
+function ask(msg){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});worker.postMessage({id,...msg});});}
+$('status').textContent='Loading voice (first time downloads about 170 MB)…';
+ask({type:'init'}).then(r=>{modelReady=true;$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
+  .catch(e=>{$('status').textContent=e.message;});
+let chain=Promise.resolve();  // one synthesis at a time
+let rtfs=[];
+function fetchAudio(i){
+  const key=i+'|'+prefs.voice;
+  if(cache.has(key))return cache.get(key);
+  const p=(chain=chain.then(()=>ask({type:'speak',text:sents[i].t,voice:prefs.voice}).then(r=>{
+    rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
+    return URL.createObjectURL(new Blob([r.wav],{type:'audio/wav'}));})));
+  chain=p.catch(()=>{});
+  cache.set(key,p);p.catch(()=>cache.delete(key));
+  return p;
+}
+
+function prefetch(i){for(let j=i+1;j<=i+2&&j<sents.length;j++)fetchAudio(j).catch(()=>{});
+  if(rtfs.length){const a=rtfs.reduce((x,y)=>x+y)/rtfs.length;$('status').textContent=`${i+1} / ${sents.length} · voice speed ${(1/a).toFixed(1)}× real-time`;}}
+
+async function playIndex(i){
+  const g=++gen;cur=i;
+  if(i>=sents.length&&loading&&playing){waiting=true;$('status').textContent='Waiting for the next page…';return;}
+  if(i<0||i>=sents.length){finish();return;}
+  document.querySelectorAll('.s.cur').forEach(e=>e.classList.remove('cur'));
+  const el=document.querySelector(`.s[data-i="${i}"]`);
+  if(el){el.classList.add('cur');el.scrollIntoView({block:'center',behavior:'smooth'});}
+  $('status').textContent=`${i+1} / ${sents.length}`;
+  try{
+    const url=await fetchAudio(i,g);
+    if(g!==gen)return;
+    au.src=url;au.playbackRate=prefs.speed;
+    await au.play();
+    prefetch(i);
+    setMedia(sents[i].t);
+  }catch(e){
+    if(g!==gen)return;
+    $('status').textContent=e.message||'Playback problem';
+    setPlayLabel('▶ Play');playing=false;
+  }
+}
+au.onended=()=>{if(playing&&!paused)playIndex(cur+1);};
+// Add newly loaded text to the page; if we are reading, extend the reading view too.
+function appendText(t,pageNum){
+  const ta=$('text'),sep=ta.value?'\n\n':'',base=ta.value.length+sep.length;
+  ta.value+=sep+t;pageAt.push({start:base,n:pageNum});
+  if(!playing)return;
+  const v=$('view'),full=ta.value;let pos=base;v.append(sep);
+  for(const o of split(t)){
+    const st=o.start+base,en=o.end+base;
+    if(st>pos)v.append(full.slice(pos,st));
+    const sp=document.createElement('span');sp.className='s';sp.dataset.i=sents.length;
+    sp.textContent=full.slice(st,en);v.append(sp);sents.push({start:st,end:en,t:o.t});pos=en;
+  }
+  if(pos<full.length)v.append(full.slice(pos));
+  if(waiting){waiting=false;playIndex(cur+1);}
+}
+function readingPage(){
+  if(!playing||cur<0||!sents[cur])return 0;let n=0;
+  for(const p of pageAt){if(p.start<=sents[cur].start)n=p.n;}return n;
+}
+
+function setPlayLabel(t){$('play').textContent=t;}
+function finish(){
+  playing=false;paused=false;gen++;au.pause();setPlayLabel('▶ Play');
+  document.querySelectorAll('.s.cur').forEach(e=>e.classList.remove('cur'));
+  document.body.classList.remove('reading');$('status').textContent='Done';cur=-1;
+  if('mediaSession' in navigator)navigator.mediaSession.playbackState='none';
+}
+
+function start(i=0){
+  const text=$('text').value;prefs.text=text;save();
+  sents=split(text);cache.clear();
+  if(!sents.length)return;
+  render(text);showReading(true);
+  playing=true;paused=false;setPlayLabel('⏸ Pause');
+  playIndex(i);
+}
+function toggle(){
+  if(!playing){start(cur>=0?cur:0);return;}
+  if(paused){paused=false;au.play();setPlayLabel('⏸ Pause');}
+  else{paused=true;au.pause();setPlayLabel('▶ Resume');}
+}
+function stop(){finish();showReading(false);}
+
+function setMedia(title){
+  if(!('mediaSession' in navigator))return;
+  navigator.mediaSession.metadata=new MediaMetadata({title:title.slice(0,80),artist:'Reader'});
+  navigator.mediaSession.playbackState='playing';
+  const h=navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+  h('play',toggle);h('pause',toggle);
+  h('nexttrack',()=>playing&&playIndex(cur+1));
+  h('previoustrack',()=>playing&&playIndex(Math.max(0,cur-1)));
+}
+
+$('play').onclick=toggle;
+$('stop').onclick=stop;
+$('next').onclick=()=>playing&&playIndex(cur+1);
+$('prev').onclick=()=>playing&&playIndex(Math.max(0,cur-1));
+$('edit').onclick=stop;
+$('pdf').onclick=()=>$('file').click();
+let pdfjs=null,tess=null,loadToken=0;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const clean=t=>t.replace(/\r/g,'').replace(/(\w)-\n(\w)/g,'$1$2').replace(/([^.!?:\n])\n(?!\n)/g,'$1 ').replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
+const letters=t=>(t.match(/\p{L}|\p{N}/gu)||[]).length;
+function loadScript(src){return new Promise((res,rej)=>{const e=document.createElement('script');e.src=src;e.onload=res;e.onerror=()=>rej(new Error('Could not load '+src));document.head.append(e);});}
+async function getOcr(){
+  if(!tess){
+    await loadScript('ocr/tesseract.min.js');
+    const base=new URL('ocr',location).href;
+    tess=await Tesseract.createWorker('eng',1,{workerPath:base+'/worker.min.js',corePath:base,langPath:base,
+      gzip:true,workerBlobURL:false,cacheMethod:'none'});
+  }
+  return tess;
+}
+async function ocrPage(page){
+  const v1=page.getViewport({scale:1});
+  const scale=Math.max(1,Math.min(3,1600/v1.width));      // ~1600 px wide: good accuracy, bounded memory
+  const vp=page.getViewport({scale});
+  const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);
+  await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+  const {data}=await (await getOcr()).recognize(c);
+  c.width=c.height=0;                                       // free the bitmap
+  return clean(data.text||'');
+}
+// Loads a PDF page by page. Text pages are read directly; image-only pages are OCR'd.
+// Reading can begin as soon as the first page is ready.
+async function loadPdf(file){
+  const token=++loadToken;
+  const cacheKey='pdf:'+file.name+':'+file.size+':'+file.lastModified;
+  try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
+  if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
+  const doc=await pdfjs.getDocument({data:await file.arrayBuffer()}).promise;
+  $('text').value='';pageAt=[];loading=true;waiting=false;let usedOcr=false,gotAny=false,skipped=0;
+  try{
+    for(let n=1;n<=doc.numPages;n++){
+      if(token!==loadToken)return;                          // a newer file replaced this one
+      const page=await doc.getPage(n);
+      const tc=await page.getTextContent();
+      let t='';for(const it of tc.items){t+=it.str;t+=it.hasEOL?'\n':'';}
+      t=clean(t);
+      if(letters(t)<20){
+        if(!prefs.ocr){skipped++;$('ocr').textContent=`Page ${n} of ${doc.numPages} (no text, OCR off)`;continue;}
+        usedOcr=true;
+        while(playing&&!paused&&n-readingPage()>3){await sleep(500);if(token!==loadToken)return;} // don't outrun the reader
+        $('ocr').textContent=`OCR page ${n} of ${doc.numPages}`;
+        t=await ocrPage(page);
+      }else{$('ocr').textContent=`Page ${n} of ${doc.numPages}`;}
+      if(token!==loadToken)return;
+      if(letters(t)>=3){
+        appendText(t,n);
+        if(!gotAny){gotAny=true;if(!playing)$('status').textContent='Ready: press Play. The rest of the PDF is still loading.';}
+      }
+    }
+    if(!gotAny)throw new Error(skipped?'This PDF has no selectable text. Turn on "OCR scans" and open it again.':'No readable text found in this PDF.');
+    $('ocr').textContent=skipped?`${skipped} scanned page${skipped>1?'s':''} skipped (OCR off)`:(usedOcr?'OCR done':'');
+    prefs.text=$('text').value;save();
+    if(!skipped)try{localStorage.setItem(cacheKey,$('text').value);}catch{}   // saved copy so a re-open is instant (only if complete)
+    if(!playing)$('status').textContent=file.name.slice(0,30)+' loaded'+(skipped?` (${skipped} page${skipped>1?'s':''} skipped; turn on OCR scans and reopen to include them)`:'');
+  }finally{
+    if(token===loadToken){loading=false;if(waiting){waiting=false;finish();}}
+  }
+}
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  stop();loadToken++;loading=false;$('ocr').textContent='';
+  try{
+    if(/\.txt$/i.test(f.name)||f.type==='text/plain'){const t=await f.text();$('text').value=t;prefs.text=t;save();$('status').textContent=f.name.slice(0,30)+' loaded';}
+    else{await loadPdf(f);}
+  }catch(err){$('ocr').textContent='';$('status').textContent=err.message;alert(err.message);}
+};
+$('paste').onclick=async()=>{
+  try{const t=await navigator.clipboard.readText();stop();$('text').value=t;prefs.text=t;save();}
+  catch{$('text').focus();$('status').textContent='Long-press the box and choose Paste';}
+};
+$('view').onclick=e=>{const s=e.target.closest('.s');if(s&&playing){paused=false;setPlayLabel('⏸ Pause');playIndex(+s.dataset.i);}};
+$('speed').oninput=e=>{prefs.speed=+e.target.value;au.playbackRate=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';save();};
+$('voice').onchange=e=>{prefs.voice=e.target.value;save();cache.clear();};
+$('theme').onchange=e=>{prefs.theme=e.target.value;applyPrefs();save();};
+$('ocrOn').onchange=e=>{prefs.ocr=e.target.checked;save();};
+$('focus').onchange=e=>{prefs.focus=e.target.checked;applyPrefs();save();};
+$('fm').onclick=()=>{prefs.size=Math.max(14,prefs.size-2);applyPrefs();save();};
+$('fp').onclick=()=>{prefs.size=Math.min(56,prefs.size+2);applyPrefs();save();};
+$('text').oninput=()=>{prefs.text=$('text').value;save();};
+
+$('voice').innerHTML=VOICES.map(x=>`<option${x===prefs.voice?' selected':''}>${x}</option>`).join('');
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+</script>
+</body>
+</html>

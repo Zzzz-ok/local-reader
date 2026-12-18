@@ -1,0 +1,74 @@
+// Runs the voice model off the main thread so the page never freezes.
+// Everything is loaded from this folder; nothing is fetched from the internet.
+const HF = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/";
+const realFetch = self.fetch.bind(self);
+// GitHub caps files at 100 MB, so the big GPU model is stored as two parts and joined here.
+const PARTS = { "onnx/model_fp16.onnx": ["onnx/model_fp16.onnx.part1", "onnx/model_fp16.onnx.part2"] };
+const local = (rel) => new URL("./model/" + rel, self.location).href;
+self.fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input.url;
+  if (!url.startsWith(HF)) return realFetch(input, init);
+  const rel = url.slice(HF.length).split("?")[0];
+  if (PARTS[rel]) {
+    const bufs = [];
+    for (const part of PARTS[rel]) {
+      const r = await realFetch(local(part));
+      if (!r.ok) throw new Error("Missing voice file part: " + part);
+      bufs.push(await r.arrayBuffer());
+    }
+    const blob = new Blob(bufs);
+    return new Response(blob, { status: 200, headers: {
+      "Content-Type": "application/octet-stream", "Content-Length": String(blob.size) } });
+  }
+  return realFetch(local(rel), init);
+};
+
+let tts = null;
+
+async function load() {
+  const { KokoroTTS, env } = await import("./vendor/kokoro.web.js");
+  env.wasmPaths = new URL("./ort/", self.location).href;
+  const wantGpu = new URL(self.location).searchParams.get("gpu") !== "0" && self.navigator.gpu;
+  const id = "onnx-community/Kokoro-82M-v1.0-ONNX";
+  if (wantGpu) {
+    try {  // fast path: GPU, 16-bit model
+      tts = await KokoroTTS.from_pretrained(id, { dtype: "fp16", device: "webgpu" });
+      self.backend = "webgpu";
+      return;
+    } catch (e) { console.warn("WebGPU unavailable, using CPU:", e); }
+  }
+  tts = await KokoroTTS.from_pretrained(id, { dtype: "q8", device: "wasm" });
+  self.backend = "cpu";
+}
+
+function toWav(samples, sr) {
+  const n = samples.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return buf;
+}
+
+let ready = null;
+self.onmessage = async (e) => {
+  const { id, type, text, voice } = e.data;
+  try {
+    if (!ready) ready = load();
+    await ready;
+    if (type === "init") { postMessage({ id, ok: true, backend: self.backend }); return; }
+    const t0 = performance.now();
+    const audio = await tts.generate(text, { voice, speed: 1 });
+    const wav = toWav(audio.audio, audio.sampling_rate);
+    const secs = audio.audio.length / audio.sampling_rate;
+    postMessage({ id, ok: true, wav, rtf: (performance.now() - t0) / 1000 / secs }, [wav]);
+  } catch (err) {
+    ready = ready && null;  // allow retry
+    postMessage({ id, ok: false, error: String(err && err.message || err) });
+  }
+};
