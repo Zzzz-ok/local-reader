@@ -57,16 +57,26 @@ function toWav(samples, sr) {
 
 let ready = null;
 self.onmessage = async (e) => {
-  const { id, type, text, voice } = e.data;
+  const { id, type, text, voice, speed } = e.data;
   try {
     if (!ready) ready = load();
     await ready;
     if (type === "init") { postMessage({ id, ok: true, backend: self.backend }); return; }
     const t0 = performance.now();
-    const audio = await tts.generate(text, { voice, speed: 1 });
+    // The 16-bit GPU model sometimes returns invalid numbers (heard as silence) for a given
+    // sentence. The failure is input-specific, so retrying at a slightly different speed fixes it.
+    const speeds = [speed || 1, 0.97, 1.03, 0.94, 1.06, 0.9, 1.1];
+    let audio, bad = 0, peak = 0, tries = 0;
+    for (const sp of speeds) {
+      tries++; bad = 0; peak = 0;
+      audio = await tts.generate(text, { voice, speed: sp });
+      for (const x of audio.audio) { if (!Number.isFinite(x)) bad++; else peak = Math.max(peak, Math.abs(x)); }
+      if (!bad && peak > 0.01) break;
+    }
     const wav = toWav(audio.audio, audio.sampling_rate);
     const secs = audio.audio.length / audio.sampling_rate;
-    postMessage({ id, ok: true, wav, rtf: (performance.now() - t0) / 1000 / secs }, [wav]);
+    postMessage({ id, ok: true, wav, bad, peak, backend: self.backend,
+      rtf: (performance.now() - t0) / 1000 / secs }, [wav]);
   } catch (err) {
     ready = ready && null;  // allow retry
     postMessage({ id, ok: false, error: String(err && err.message || err) });

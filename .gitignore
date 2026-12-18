@@ -1,3 +1,4 @@
 model/onnx/model_fp16.onnx
 test_scan.pdf
 .DS_Store
+model-ko/onnx/latent_denoiser.onnx_data

@@ -1,10 +1,11 @@
 // Caches the app and the voice model so it works with no internet after the first load.
-const CACHE = "reader-offline-v3";
+const CACHE = "reader-offline-v4";
 const SHELL = ["./", "./index.html", "./worker.js", "./manifest.webmanifest",
   "./vendor/kokoro.web.js", "./ort/ort-wasm-simd-threaded.jsep.mjs",
   "./ort/ort-wasm-simd-threaded.jsep.wasm", "./pdfjs/pdf.min.mjs", "./pdfjs/pdf.worker.min.mjs",
   "./ocr/tesseract.min.js", "./ocr/worker.min.js", "./ocr/tesseract-core-simd-lstm.wasm.js",
-  "./ocr/tesseract-core-lstm.wasm.js", "./ocr/eng.traineddata.gz"];
+  "./ocr/tesseract-core-lstm.wasm.js", "./ocr/eng.traineddata.gz", "./ocr/kor.traineddata.gz",
+  "./ko-worker.js", "./vendor/transformers-3.8.1.js"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

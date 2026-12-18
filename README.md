@@ -18,6 +18,19 @@ Open the page once on Wi-Fi, wait for "Voice ready", then Add to Home Screen. Af
 - CPU mode (fallback): about 0.8x real time, too slow for smooth reading.
 Phones/tablets need WebGPU: iOS/iPadOS 26+ Safari, recent Chrome on Android. Not yet measured on your devices.
 
+## Korean
+Sentences containing Hangul are spoken by Supertonic 2 (a second voice, ten voices F1-F5 / M1-M5, picker in the toolbar);
+English sentences keep using Kokoro, so mixed text works. The Korean voice loads only the first time Korean is read
+(about 270 MB, stored in `model-ko/`). To have Korean work offline, read one Korean sentence while online first.
+Scanned PDFs are OCR'd in Korean and English together. Supertonic's model license is OpenRAIL-M (restricts impersonation
+and passing generated speech off as human); check it if you share this beyond personal use.
+Korean pronunciation quality has not been judged by ear.
+
+## Known quirk (handled)
+The fast English GPU model returns invalid audio (silence) for roughly 1 in 12 sentences. The page detects this and
+retries at a slightly different speed; after the fix 0 of 40 test sentences were silent. Also check the browser console
+for "Voice produced silence" if a sentence ever sounds missing.
+
 ## PDFs and OCR
 Pages with a text layer are read directly; image-only pages are OCR'd on the device (Tesseract, ~11 MB, English).
 Turn "OCR scans" off in the toolbar to skip image-only pages (the OCR engine is then never loaded). Pages load one at a time: reading can start after page 1 while later pages finish, and OCR waits if it gets

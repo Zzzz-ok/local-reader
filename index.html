@@ -36,6 +36,7 @@
     <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="paste">Paste</button><button id="edit">Edit</button>
     <label>Speed <input type="range" id="speed" min="0.6" max="2.2" step="0.1" value="1"><span id="spv">1.0×</span></label>
     <select id="voice"><option>af_heart</option></select>
+    <select id="voiceKo" title="Korean voice"></select>
     <button id="fm">A−</button><button id="fp">A+</button>
     <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
     <label><input type="checkbox" id="focus" checked> Dim</label>
@@ -49,7 +50,7 @@
 <script>
 const $=id=>document.getElementById(id);
 const VOICES=["af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis"];
-const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
+const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
 const save=()=>localStorage.setItem('prefs',JSON.stringify(prefs));
 
 let sents=[],cur=-1,gen=0,playing=false,paused=false,cache=new Map();
@@ -95,23 +96,41 @@ function showReading(on){
   document.body.classList.toggle('reading',on);
 }
 
-const worker=new Worker('worker.js'+location.search,{type:'module'});
 let wid=0;const pend=new Map();let modelReady=false;
-worker.onmessage=e=>{const p=pend.get(e.data.id);if(!p)return;pend.delete(e.data.id);
-  e.data.ok?p.res(e.data):p.rej(new Error(e.data.error||'Voice error'));};
-worker.onerror=e=>{$('status').textContent='Voice failed to load: '+(e.message||'see console');};
-function ask(msg){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});worker.postMessage({id,...msg});});}
+function wire(w,label){
+  w.onmessage=e=>{const p=pend.get(e.data.id);if(!p)return;pend.delete(e.data.id);
+    e.data.ok?p.res(e.data):p.rej(new Error(e.data.error||label+' error'));};
+  w.onerror=e=>{$('status').textContent=label+' failed to load: '+(e.message||'see console');};
+  return w;
+}
+const worker=wire(new Worker('worker.js'+location.search,{type:'module'}),'Voice');
+let koWorker=null,koReady=null;
+function getKo(){
+  if(!koWorker){
+    koWorker=wire(new Worker('ko-worker.js'+location.search,{type:'module'}),'Korean voice');
+    $('status').textContent='Loading Korean voice (first time downloads about 270 MB)…';
+    koReady=ask({type:'init'},koWorker).then(r=>{$('status').textContent='Korean voice ready ('+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
+      .catch(e=>{koWorker=null;koReady=null;throw e;});
+  }
+  return koReady;
+}
+function ask(msg,w=worker){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});w.postMessage({id,...msg});});}
 $('status').textContent='Loading voice (first time downloads about 170 MB)…';
 ask({type:'init'}).then(r=>{modelReady=true;$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
   .catch(e=>{$('status').textContent=e.message;});
+const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,l=(t.match(/[A-Za-z]/g)||[]).length;return h>0&&h>=l;};
 let chain=Promise.resolve();  // one synthesis at a time
 let rtfs=[];
 function fetchAudio(i){
-  const key=i+'|'+prefs.voice;
+  const ko=isKo(sents[i].t),key=i+'|'+(ko?'ko:'+prefs.voiceKo:prefs.voice);
   if(cache.has(key))return cache.get(key);
-  const p=(chain=chain.then(()=>ask({type:'speak',text:sents[i].t,voice:prefs.voice}).then(r=>{
+  const p=(chain=chain.then(async()=>{
+    let r;
+    if(ko){await getKo();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voiceKo},koWorker);}
+    else r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice});
     rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
-    return URL.createObjectURL(new Blob([r.wav],{type:'audio/wav'}));})));
+    if(r.bad||r.peak<0.01)console.warn('Voice produced silence for:',sents[i].t);
+    return URL.createObjectURL(new Blob([r.wav],{type:'audio/wav'}));}));
   chain=p.catch(()=>{});
   cache.set(key,p);p.catch(()=>cache.delete(key));
   return p;
@@ -210,7 +229,7 @@ async function getOcr(){
   if(!tess){
     await loadScript('ocr/tesseract.min.js');
     const base=new URL('ocr',location).href;
-    tess=await Tesseract.createWorker('eng',1,{workerPath:base+'/worker.min.js',corePath:base,langPath:base,
+    tess=await Tesseract.createWorker('kor+eng',1,{workerPath:base+'/worker.min.js',corePath:base,langPath:base,
       gzip:true,workerBlobURL:false,cacheMethod:'none'});
   }
   return tess;
@@ -278,6 +297,7 @@ $('paste').onclick=async()=>{
 $('view').onclick=e=>{const s=e.target.closest('.s');if(s&&playing){paused=false;setPlayLabel('⏸ Pause');playIndex(+s.dataset.i);}};
 $('speed').oninput=e=>{prefs.speed=+e.target.value;au.playbackRate=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';save();};
 $('voice').onchange=e=>{prefs.voice=e.target.value;save();cache.clear();};
+$('voiceKo').onchange=e=>{prefs.voiceKo=e.target.value;save();cache.clear();};
 $('theme').onchange=e=>{prefs.theme=e.target.value;applyPrefs();save();};
 $('ocrOn').onchange=e=>{prefs.ocr=e.target.checked;save();};
 $('focus').onchange=e=>{prefs.focus=e.target.checked;applyPrefs();save();};
@@ -285,6 +305,7 @@ $('fm').onclick=()=>{prefs.size=Math.max(14,prefs.size-2);applyPrefs();save();};
 $('fp').onclick=()=>{prefs.size=Math.min(56,prefs.size+2);applyPrefs();save();};
 $('text').oninput=()=>{prefs.text=$('text').value;save();};
 
+$('voiceKo').innerHTML=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'].map(x=>`<option${x===prefs.voiceKo?' selected':''}>${x}</option>`).join('');
 $('voice').innerHTML=VOICES.map(x=>`<option${x===prefs.voice?' selected':''}>${x}</option>`).join('');
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
