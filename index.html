@@ -251,7 +251,7 @@ async function loadPdf(file){
   const cacheKey='pdf:'+file.name+':'+file.size+':'+file.lastModified;
   try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
-  const doc=await pdfjs.getDocument({data:await file.arrayBuffer()}).promise;
+  const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
   $('text').value='';pageAt=[];loading=true;waiting=false;let usedOcr=false,gotAny=false,skipped=0;
   try{
     for(let n=1;n<=doc.numPages;n++){
@@ -260,7 +260,8 @@ async function loadPdf(file){
       const tc=await page.getTextContent();
       let t='';for(const it of tc.items){t+=it.str;t+=it.hasEOL?'\n':'';}
       t=clean(t);
-      if(letters(t)<20){
+      const junk=(t.match(/[\uE000-\uF8FF\uFFFD]/g)||[]).length;   // unmapped glyphs from broken font tables
+      if(letters(t)<20||junk>t.length*0.08){
         if(!prefs.ocr){skipped++;$('ocr').textContent=`Page ${n} of ${doc.numPages} (no text, OCR off)`;continue;}
         usedOcr=true;
         while(playing&&!paused&&n-readingPage()>3){await sleep(500);if(token!==loadToken)return;} // don't outrun the reader

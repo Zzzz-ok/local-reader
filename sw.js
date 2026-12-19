@@ -1,10 +1,11 @@
 // Caches the app and the voice model so it works with no internet after the first load.
-const CACHE = "reader-offline-v4";
+const CACHE = "reader-offline-v5";
 const SHELL = ["./", "./index.html", "./worker.js", "./manifest.webmanifest",
   "./vendor/kokoro.web.js", "./ort/ort-wasm-simd-threaded.jsep.mjs",
   "./ort/ort-wasm-simd-threaded.jsep.wasm", "./pdfjs/pdf.min.mjs", "./pdfjs/pdf.worker.min.mjs",
   "./ocr/tesseract.min.js", "./ocr/worker.min.js", "./ocr/tesseract-core-simd-lstm.wasm.js",
   "./ocr/tesseract-core-lstm.wasm.js", "./ocr/eng.traineddata.gz", "./ocr/kor.traineddata.gz",
+  "./pdfjs/cmaps/Adobe-Korea1-0.bcmap", "./pdfjs/cmaps/Adobe-Korea1-1.bcmap", "./pdfjs/cmaps/Adobe-Korea1-2.bcmap", "./pdfjs/cmaps/Adobe-Korea1-UCS2.bcmap", "./pdfjs/cmaps/UniKS-UCS2-H.bcmap", "./pdfjs/cmaps/UniKS-UCS2-V.bcmap", "./pdfjs/cmaps/UniKS-UTF16-H.bcmap", "./pdfjs/cmaps/UniKS-UTF16-V.bcmap", "./pdfjs/cmaps/KSC-H.bcmap", "./pdfjs/cmaps/KSC-V.bcmap", "./pdfjs/cmaps/KSC-EUC-H.bcmap", "./pdfjs/cmaps/KSC-EUC-V.bcmap", "./pdfjs/cmaps/KSCms-UHC-H.bcmap", "./pdfjs/cmaps/KSCms-UHC-V.bcmap", "./pdfjs/cmaps/KSCms-UHC-HW-H.bcmap", "./pdfjs/cmaps/KSCms-UHC-HW-V.bcmap", "./pdfjs/cmaps/KSCpc-EUC-H.bcmap", "./pdfjs/cmaps/KSC-Johab-H.bcmap",
   "./ko-worker.js", "./vendor/transformers-3.8.1.js"];
 
 self.addEventListener("install", (e) => {
