@@ -1,5 +1,5 @@
 // Caches the app and the voice model so it works with no internet after the first load.
-const CACHE = "reader-offline-v11";
+const CACHE = "reader-offline-v12";
 const SHELL = ["./", "./index.html", "./worker.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png",
   "./vendor/kokoro.web.js", "./ort/ort-wasm-simd-threaded.jsep.mjs",
   "./ort/ort-wasm-simd-threaded.jsep.wasm", "./pdfjs/pdf.min.mjs", "./pdfjs/pdf.worker.min.mjs",

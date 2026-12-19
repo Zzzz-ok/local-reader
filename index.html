@@ -48,7 +48,7 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v11</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v12</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
@@ -104,8 +104,9 @@ function showReading(on){
   document.body.classList.toggle('reading',on);
 }
 
-const LOG=[];const BUILD='v11';
-function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>60)LOG.shift();const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
+let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
+const BUILD='v12';
+function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
 let wid=0;const pend=new Map();let modelReady=false;
@@ -121,9 +122,9 @@ let koWorker=null,koReady=null;
 function getKo(){
   if(!koWorker){
     koWorker=wire(new Worker('ko-worker.js'+qs,{type:'module'}),'Korean voice');
-    $('status').textContent='Loading Korean voice (first time downloads about 270 MB)…';
-    koReady=ask({type:'init'},koWorker).then(r=>{$('status').textContent='Korean voice ready ('+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
-      .catch(e=>{koWorker=null;koReady=null;throw e;});
+    $('status').textContent='Loading Korean voice (first time downloads about 270 MB)…';dbg('Korean voice: loading started');
+    koReady=ask({type:'init'},koWorker).then(r=>{dbg('Korean voice: ready, '+r.backend);$('status').textContent='Korean voice ready ('+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
+      .catch(e=>{dbg('Korean voice FAILED: '+e.message);$('status').textContent='Korean voice failed: '+e.message;koWorker=null;koReady=null;throw e;});
   }
   return koReady;
 }
