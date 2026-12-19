@@ -70,7 +70,7 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v15</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v16</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
@@ -80,7 +80,7 @@
 <div id="fab"><button id="fPlay" title="Play / pause">⏯</button><button id="fColor" title="Mark colour"><span id="fDot"></span></button><button id="fHl" title="Highlight the selected sentence">🖍</button><button id="fUl" title="Underline the selected sentence" style="text-decoration:underline">U</button><button id="fNote" title="Add a note to the selected sentence">📝</button><button id="fUndo" title="Undo the last mark">↶</button><button id="fSave" title="Save a PDF copy with your marks">💾<span class="cnt" id="annCnt"></span></button></div>
 <div id="palette"></div>
 <button id="barToggle" title="Show controls">☰</button>
-<div id="saveDlg"><div class="box"><div id="saveMsg"></div><button class="main" id="saveGo">Save / share PDF</button><button id="saveClose">Close</button></div></div>
+<div id="saveDlg"><div class="box"><div id="saveMsg"></div><button class="main" id="saveGo">Save a copy / share</button><button id="saveOver" style="display:none">Overwrite original file</button><button id="saveClose">Close</button></div></div>
 <audio id="au" playsinline></audio>
 <script>
 const $=id=>document.getElementById(id);
@@ -137,7 +137,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v15';
+const BUILD='v16';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -273,7 +273,14 @@ $('stop').onclick=stop;
 $('next').onclick=()=>playing&&playIndex(cur+1);
 $('prev').onclick=()=>playing&&playIndex(Math.max(0,cur-1));
 $('edit').onclick=stop;
-$('pdf').onclick=()=>$('file').click();
+// Chrome/Edge on a computer can hand us a file handle, which lets us write the marks back into the original.
+$('pdf').onclick=async()=>{
+  if(!window.showOpenFilePicker){$('file').click();return;}
+  try{
+    const [h]=await showOpenFilePicker({types:[{description:'PDF or text',accept:{'application/pdf':['.pdf'],'text/plain':['.txt']}}]});
+    openFile(await h.getFile(),h);
+  }catch(e){if(e.name!=='AbortError')$('file').click();}
+};
 let pdfjs=null,tess=null,loadToken=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // Web pages saved as PDF leave image addresses and tracking links in the text; reading them aloud is noise.
@@ -312,7 +319,7 @@ function garbledKo(t){
   let c=0;for(const x of h)if('이다의에는을를가은고하지서로한인도과와기리사스대나'.includes(x))c++;
   return c/h.length<0.15;
 }
-let curFile=null,curDoc=null,pvN=1,pageGeo=new Map(),annIdx=-1,anns=[];
+let curHandle=null,outBytes=null,curFile=null,curDoc=null,pvN=1,pageGeo=new Map(),annIdx=-1,anns=[];
 const COLORS=[['Yellow',[1,0.85,0]],['Green',[0.35,0.8,0.3]],['Blue',[0.3,0.65,1]],['Pink',[1,0.45,0.7]],['Orange',[1,0.6,0.1]],['Purple',[0.65,0.45,0.9]],['Red',[0.9,0.15,0.15]]];
 const DEFAULT_C={highlight:[1,0.85,0],underline:[0.88,0.1,0.1],note:[0.3,0.65,1]};
 const rgb=(c,a)=>`rgba(${Math.round(c[0]*255)},${Math.round(c[1]*255)},${Math.round(c[2]*255)},${a})`;
@@ -462,7 +469,8 @@ async function saveAnn(){
   try{
     const bytes=await buildAnnotated();
     const name=curFile.name.replace(/\.pdf$/i,'')+' (marked).pdf';
-    outFile=new File([bytes],name,{type:'application/pdf'});
+    outBytes=bytes;outFile=new File([bytes],name,{type:'application/pdf'});
+    $('saveOver').style.display=curHandle?'inline-block':'none';
     $('saveMsg').textContent=`${anns.length} mark${anns.length>1?'s':''} written into a copy of the PDF. This does not change the original file.`;
     $('saveDlg').style.display='flex';$('status').textContent='';
   }catch(e){dbg('save marks failed: '+e.message);$('status').textContent='Could not save marks: '+e.message;}
@@ -474,6 +482,19 @@ $('saveGo').onclick=async()=>{
     else{const a=document.createElement('a');a.href=URL.createObjectURL(outFile);a.download=outFile.name;document.body.append(a);a.click();a.remove();}
   }catch(e){if(e.name!=='AbortError'){dbg('share failed: '+e.message);const a=document.createElement('a');a.href=URL.createObjectURL(outFile);a.download=outFile.name;document.body.append(a);a.click();a.remove();}}
 };
+async function overwriteOriginal(){
+  if(!curHandle||!outBytes)return;
+  if(!confirm(`Replace "${curFile.name}" with the marked version?\nThe original file on your computer will be overwritten.`))return;
+  try{
+    if(curHandle.requestPermission){const p=await curHandle.requestPermission({mode:'readwrite'});if(p&&p!=='granted')throw new Error('Permission to write the file was not granted.');}
+    const w=await curHandle.createWritable();await w.write(outBytes);await w.close();
+    const h=curHandle,old=annKey();try{localStorage.removeItem(old);}catch{}
+    $('saveDlg').style.display='none';
+    await openFile(await h.getFile(),h);                      // reload from disk: the marks are now part of the file
+    $('status').textContent='Marks saved into the original file.';
+  }catch(e){dbg('overwrite failed: '+e.message);$('status').textContent='Could not overwrite: '+e.message;alert('Could not overwrite the file: '+e.message+'\nUse "Save a copy" instead.');}
+}
+$('saveOver').onclick=overwriteOriginal;
 $('saveClose').onclick=()=>{$('saveDlg').style.display='none';};
 function paintPalette(){
   const c=COLORS[prefs.annColor||0][1];$('fDot').style.background=rgb(c,1);
@@ -545,14 +566,14 @@ async function loadPdf(file){
     if(token===loadToken){loading=false;if(waiting){waiting=false;finish();}}
   }
 }
-$('file').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return;
-  stop();loadToken++;loading=false;$('ocr').textContent='';
+async function openFile(f,handle){
+  stop();loadToken++;loading=false;$('ocr').textContent='';curHandle=null;
   try{
     if(/\.txt$/i.test(f.name)||f.type==='text/plain'){curFile=null;pvOn=false;layout();const t=await f.text();$('text').value=t;prefs.text=t;save();$('status').textContent=f.name.slice(0,30)+' loaded';}
-    else{await loadPdf(f);}
+    else{curHandle=handle||null;await loadPdf(f);}
   }catch(err){$('ocr').textContent='';$('status').textContent=err.message;alert(err.message);}
-};
+}
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)openFile(f,null);};
 $('paste').onclick=async()=>{
   try{const t=await navigator.clipboard.readText();stop();$('text').value=t;prefs.text=t;save();}
   catch{$('text').focus();$('status').textContent='Long-press the box and choose Paste';}
