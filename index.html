@@ -26,19 +26,20 @@
   .s.cur{background:var(--hl);color:var(--hlfg)!important}
   #status{font-size:13px;opacity:.7;margin-left:auto}
   #lock{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;background:var(--bg)}
-  #pv{position:fixed;inset:0;display:none;flex-direction:column;background:var(--bg);z-index:50}
-  #pv .pvbar{display:flex;gap:8px;align-items:center;padding:8px;justify-content:center}
+  #pv{display:none;flex:1;min-height:0;flex-direction:column}
+  #pv .pvbar{display:flex;gap:8px;align-items:center;padding:6px;justify-content:center;font-size:14px}
   #pv .pvbody{flex:1;overflow:auto;text-align:center;-webkit-overflow-scrolling:touch}
-  #pv canvas{max-width:100%;height:auto;background:#fff}
+  .pvwrap{position:relative;display:inline-block;max-width:100%;line-height:0}
+  #pv canvas{max-width:100%;height:auto;background:#fff;display:block}
+  #pvHl div{position:absolute;background:rgba(255,200,0,.42);mix-blend-mode:multiply;border-radius:3px;pointer-events:none}
 </style>
 </head>
 <body class="focus">
-<div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button><button id="pvClose">Close</button></div><div class="pvbody"><canvas id="pvCanvas"></canvas></div></div>
 <div id="app">
   <div class="bar">
     <button class="main" id="play">▶ Play</button>
     <button id="prev">⏮</button><button id="next">⏭</button><button id="stop">■</button>
-    <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="pageBtn" title="Show the original PDF page (figures, tables, images)" hidden>Page</button><button id="paste">Paste</button><button id="edit">Edit</button>
+    <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="pageBtn" title="Show the original PDF pages with the reading position highlighted">Page</button><button id="paste">Paste</button><button id="edit">Edit</button>
     <label>Speed <input type="range" id="speed" min="0.6" max="2.2" step="0.1" value="1"><span id="spv">1.0×</span></label>
     <select id="voice"><option>af_heart</option></select>
     <select id="voiceKo" title="Korean voice"></select>
@@ -48,9 +49,10 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v12</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v13</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
+  <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvHl"></div></div></div></div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
   <div id="view"></div>
 </div>
@@ -98,14 +100,18 @@ function render(text){
   if(pos<text.length)v.append(text.slice(pos));
 }
 
-function showReading(on){
-  $('text').style.display=on?'none':'block';
-  $('view').style.display=on?'block':'none';
-  document.body.classList.toggle('reading',on);
+let readingOn=false,pvOn=false;
+function layout(){
+  $('pv').style.display=pvOn?'flex':'none';
+  $('text').style.display=(!pvOn&&!readingOn)?'block':'none';
+  $('view').style.display=(!pvOn&&readingOn)?'block':'none';
+  document.body.classList.toggle('reading',readingOn);
+  $('pageBtn').textContent=pvOn?'Text':'Page';
 }
+function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v12';
+const BUILD='v13';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -169,6 +175,7 @@ async function playIndex(i){
     await au.play();
     prefetch(i);
     setMedia(sents[i].t);
+    pvUpdate(i).catch(e=>dbg('page view: '+e.message));
   }catch(e){
     if(g!==gen)return;
     dbg('play failed: '+(e.name||'')+' '+(e.message||''));
@@ -201,7 +208,7 @@ function setPlayLabel(t){$('play').textContent=t;}
 function finish(){
   playing=false;paused=false;gen++;au.pause();setPlayLabel('▶ Play');
   document.querySelectorAll('.s.cur').forEach(e=>e.classList.remove('cur'));
-  document.body.classList.remove('reading');$('status').textContent='Done';cur=-1;
+  document.body.classList.remove('reading');$('status').textContent='Done';cur=-1;$('pvHl').textContent='';
   if('mediaSession' in navigator)navigator.mediaSession.playbackState='none';
 }
 
@@ -267,6 +274,7 @@ async function ocrPage(page){
   await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
   const {data}=await (await getOcr()).recognize(c);
   c.width=c.height=0;                                       // free the bitmap
+  try{pageGeo.set(page.pageNumber,geoFromOcr(data.words,page,scale));dbg('ocr words p'+page.pageNumber+': '+(data.words||[]).length);}catch(e){dbg('ocr geometry: '+e.message);}
   return clean(data.text||'');
 }
 // Loads a PDF page by page. Text pages are read directly; image-only pages are OCR'd.
@@ -278,20 +286,90 @@ function garbledKo(t){
   let c=0;for(const x of h)if('이다의에는을를가은고하지서로한인도과와기리사스대나'.includes(x))c++;
   return c/h.length<0.15;
 }
-let curFile=null,curDoc=null,pvN=1;
-function pageNow(){let n=1;if(cur>=0&&sents[cur])for(const p of pageAt){if(p.start<=sents[cur].start)n=p.n;}return n;}
-async function showPv(n){
-  if(!curFile)return;
+let curFile=null,curDoc=null,pvN=1,pageGeo=new Map();
+// Where each letter of a page sits on the page (in PDF units at scale 1), so the reading position can be drawn on the original.
+const nrm=c=>c.toLowerCase();
+function addChars(g,str,x,top,w,h){
+  const n=str.length;if(!n)return;
+  for(let k=0;k<n;k++){const c=str[k];if(/\s/.test(c))continue;g.norm+=nrm(c);g.boxes.push([x+w*k/n,top,x+w*(k+1)/n,top+h]);}
+}
+function geoFromItems(items,page){
+  const vp=page.getViewport({scale:1}),g={norm:'',boxes:[],w:vp.width,h:vp.height,src:'text'};
+  for(const it of items){
+    if(!it.str)continue;
+    const tx=pdfjs.Util.transform(vp.transform,it.transform),fh=Math.hypot(tx[2],tx[3])||it.height||10;
+    addChars(g,it.str,tx[4],tx[5]-fh*0.85,it.width*vp.scale,fh*1.05);
+  }
+  return g;
+}
+function geoFromOcr(words,page,scale){
+  const vp=page.getViewport({scale:1}),g={norm:'',boxes:[],w:vp.width,h:vp.height,src:'ocr'};
+  for(const w of words||[]){
+    const b=w.bbox;if(!b||!w.text)continue;
+    addChars(g,w.text,b.x0/scale,b.y0/scale,(b.x1-b.x0)/scale,(b.y1-b.y0)/scale);
+  }
+  return g;
+}
+function findRange(g,sentence,frac){
+  const sn=[...sentence].filter(c=>!/\s/.test(c)).map(nrm).join('');
+  if(sn.length<3||!g.norm)return null;
+  const head=sn.slice(0,Math.min(12,sn.length)),tail=sn.slice(-Math.min(12,sn.length));
+  const want=frac*g.norm.length;let best=-1,bd=1e12,i=-1;
+  while((i=g.norm.indexOf(head,i+1))>=0){const d=Math.abs(i-want);if(d<bd){bd=d;best=i;}}
+  if(best<0)return null;
+  let end=best+sn.length;
+  let t=g.norm.indexOf(tail,Math.max(best,best+sn.length-tail.length-40));
+  if(t>=0&&t<best+sn.length*2+80)end=t+tail.length;
+  return [best,Math.min(end,g.norm.length)];
+}
+function rectsFor(g,[a,b]){
+  const out=[];let cur=null;
+  for(let k=a;k<b;k++){
+    const [x0,y0,x1,y1]=g.boxes[k],h=y1-y0;
+    if(cur&&Math.abs(y0-cur[1])<h*0.6&&x0>=cur[0]-h*2){cur[0]=Math.min(cur[0],x0);cur[2]=Math.max(cur[2],x1);cur[1]=Math.min(cur[1],y0);cur[3]=Math.max(cur[3],y1);}
+    else{cur=[x0,y0,x1,y1];out.push(cur);}
+  }
+  return out;
+}
+function pageInfo(i){
+  const st=sents[i].start;let k=0;
+  for(let j=0;j<pageAt.length;j++)if(pageAt[j].start<=st)k=j;
+  const p=pageAt[k]||{start:0,n:1},nx=pageAt[k+1];
+  return {n:p.n,start:p.start,end:nx?nx.start:$('text').value.length};
+}
+async function getPv(){
+  if(!curFile)return null;
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
   if(!curDoc)curDoc=await pdfjs.getDocument({data:await curFile.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
-  pvN=Math.max(1,Math.min(curDoc.numPages,n));$('pvNum').textContent=`Page ${pvN} / ${curDoc.numPages}`;
-  const page=await curDoc.getPage(pvN),v1=page.getViewport({scale:1});
+  return curDoc;
+}
+async function showPv(n){
+  const doc=await getPv();if(!doc)return;
+  pvN=Math.max(1,Math.min(doc.numPages,n));const my=pvN;$('pvNum').textContent=`Page ${pvN} / ${doc.numPages}`;
+  const page=await doc.getPage(my),v1=page.getViewport({scale:1});
   const vp=page.getViewport({scale:Math.min(3,Math.max(1,1400/v1.width))}),c=$('pvCanvas');
   c.width=Math.round(vp.width);c.height=Math.round(vp.height);
+  $('pvHl').textContent='';
   await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+  if(!pageGeo.has(my)){try{pageGeo.set(my,geoFromItems((await page.getTextContent()).items,page));}catch{}}
 }
-$('pageBtn').onclick=()=>{$('pv').style.display='flex';showPv(pageNow());};
-$('pvClose').onclick=()=>{$('pv').style.display='none';};
+async function pvUpdate(i){
+  if(!pvOn||!sents[i])return;
+  const info=pageInfo(i);
+  if(info.n!==pvN||!$('pvCanvas').width)await showPv(info.n);
+  const g=pageGeo.get(info.n);const hl=$('pvHl');hl.textContent='';
+  if(!g)return;
+  const frac=(sents[i].start-info.start)/Math.max(1,info.end-info.start);
+  const r=findRange(g,sents[i].t,frac);if(!r)return;
+  let first=null;
+  for(const [x0,y0,x1,y1] of rectsFor(g,r)){
+    const d=document.createElement('div');
+    d.style.cssText=`left:${x0/g.w*100}%;top:${y0/g.h*100}%;width:${(x1-x0)/g.w*100}%;height:${(y1-y0)/g.h*100}%`;
+    hl.append(d);first=first||d;
+  }
+  if(first)first.scrollIntoView({block:'center',behavior:'smooth'});
+}
+$('pageBtn').onclick=async()=>{if(!curFile){$('status').textContent='Open a PDF first, then tap Page.';return;}pvOn=!pvOn;layout();if(pvOn){await showPv(cur>=0&&sents[cur]?pageInfo(cur).n:(pageAt[0]?pageAt[0].n:1));if(cur>=0)pvUpdate(cur);}};
 $('pvPrev').onclick=()=>showPv(pvN-1);$('pvNext').onclick=()=>showPv(pvN+1);
 async function loadPdf(file){
   const token=++loadToken;curFile=file;curDoc=null;$('pageBtn').hidden=false;
@@ -299,12 +377,13 @@ async function loadPdf(file){
   try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
   const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
-  $('text').value='';pageAt=[];loading=true;waiting=false;let usedOcr=false,gotAny=false,skipped=0;
+  $('text').value='';pageAt=[];pageGeo=new Map();loading=true;waiting=false;let usedOcr=false,gotAny=false,skipped=0;
   try{
     for(let n=1;n<=doc.numPages;n++){
       if(token!==loadToken)return;                          // a newer file replaced this one
       const page=await doc.getPage(n);
       const tc=await page.getTextContent();
+      pageGeo.set(n,geoFromItems(tc.items,page));
       let t='';for(const it of tc.items){t+=it.str;t+=it.hasEOL?'\n':'';}
       t=clean(t);
       const junk=(t.match(/[\uE000-\uF8FF\uFFFD]/g)||[]).length;   // unmapped glyphs from broken font tables
@@ -334,7 +413,7 @@ $('file').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   stop();loadToken++;loading=false;$('ocr').textContent='';
   try{
-    if(/\.txt$/i.test(f.name)||f.type==='text/plain'){curFile=null;$('pageBtn').hidden=true;const t=await f.text();$('text').value=t;prefs.text=t;save();$('status').textContent=f.name.slice(0,30)+' loaded';}
+    if(/\.txt$/i.test(f.name)||f.type==='text/plain'){curFile=null;pvOn=false;layout();const t=await f.text();$('text').value=t;prefs.text=t;save();$('status').textContent=f.name.slice(0,30)+' loaded';}
     else{await loadPdf(f);}
   }catch(err){$('ocr').textContent='';$('status').textContent=err.message;alert(err.message);}
 };
