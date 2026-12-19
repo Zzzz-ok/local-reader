@@ -44,6 +44,11 @@
   #fab .cnt{font-size:11px;vertical-align:top}
   #barToggle{display:none;position:fixed;top:max(6px,env(safe-area-inset-top));right:8px;z-index:20;opacity:.55;padding:6px 10px;font-size:16px}
   body.nobar #barToggle{display:block}
+  #palette{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(max(10px,env(safe-area-inset-bottom)) + 64px);background:var(--bar);border-radius:16px;padding:8px;gap:8px;box-shadow:0 2px 12px #0007;z-index:21}
+  #palette.open{display:flex}
+  #palette button{width:34px;height:34px;padding:0;border-radius:50%;border:3px solid transparent}
+  #palette button.sel{border-color:var(--fg)}
+  #fColor span{display:inline-block;width:20px;height:20px;border-radius:50%;vertical-align:middle;border:2px solid var(--fg)}
   #saveDlg{display:none;position:fixed;inset:0;background:#000a;z-index:60;align-items:center;justify-content:center}
   #saveDlg .box{background:var(--bar);padding:20px;border-radius:14px;max-width:320px;text-align:center;line-height:1.5}
   #saveDlg button{margin:6px}
@@ -65,14 +70,15 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v14</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v15</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
   <div id="view"></div>
 </div>
-<div id="fab"><button id="fPlay" title="Play / pause">⏯</button><button id="fHl" title="Highlight the selected sentence">🖍</button><button id="fUl" title="Underline the selected sentence" style="text-decoration:underline">U</button><button id="fNote" title="Add a note to the selected sentence">📝</button><button id="fUndo" title="Undo the last mark">↶</button><button id="fSave" title="Save a PDF copy with your marks">💾<span class="cnt" id="annCnt"></span></button></div>
+<div id="fab"><button id="fPlay" title="Play / pause">⏯</button><button id="fColor" title="Mark colour"><span id="fDot"></span></button><button id="fHl" title="Highlight the selected sentence">🖍</button><button id="fUl" title="Underline the selected sentence" style="text-decoration:underline">U</button><button id="fNote" title="Add a note to the selected sentence">📝</button><button id="fUndo" title="Undo the last mark">↶</button><button id="fSave" title="Save a PDF copy with your marks">💾<span class="cnt" id="annCnt"></span></button></div>
+<div id="palette"></div>
 <button id="barToggle" title="Show controls">☰</button>
 <div id="saveDlg"><div class="box"><div id="saveMsg"></div><button class="main" id="saveGo">Save / share PDF</button><button id="saveClose">Close</button></div></div>
 <audio id="au" playsinline></audio>
@@ -131,7 +137,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v14';
+const BUILD='v15';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -307,6 +313,9 @@ function garbledKo(t){
   return c/h.length<0.15;
 }
 let curFile=null,curDoc=null,pvN=1,pageGeo=new Map(),annIdx=-1,anns=[];
+const COLORS=[['Yellow',[1,0.85,0]],['Green',[0.35,0.8,0.3]],['Blue',[0.3,0.65,1]],['Pink',[1,0.45,0.7]],['Orange',[1,0.6,0.1]],['Purple',[0.65,0.45,0.9]],['Red',[0.9,0.15,0.15]]];
+const DEFAULT_C={highlight:[1,0.85,0],underline:[0.88,0.1,0.1],note:[0.3,0.65,1]};
+const rgb=(c,a)=>`rgba(${Math.round(c[0]*255)},${Math.round(c[1]*255)},${Math.round(c[2]*255)},${a})`;
 // Where each letter of a page sits on the page (in PDF units at scale 1), so the reading position can be drawn on the original.
 const nrm=c=>c.toLowerCase();
 function addChars(g,str,x,top,w,h){
@@ -401,8 +410,9 @@ function drawAnns(){
   for(const a of anns){
     if(a.page!==pvN)continue;
     a.rects.forEach((r,k)=>{
-      const d=document.createElement('div');d.className=a.type==='underline'?'au':(a.type==='note'?'an':'ah');
-      d.style.cssText=`left:${r[0]/gw*100}%;top:${r[1]/gh*100}%;width:${(r[2]-r[0])/gw*100}%;height:${(r[3]-r[1])/gh*100}%`;
+      const d=document.createElement('div'),col=a.color||DEFAULT_C[a.type];d.className=a.type==='underline'?'au':'ah';
+      if(a.type==='underline')d.style.borderBottomColor=rgb(col,1);else d.style.background=rgb(col,0.45);
+      d.style.cssText+=`;left:${r[0]/gw*100}%;top:${r[1]/gh*100}%;width:${(r[2]-r[0])/gw*100}%;height:${(r[3]-r[1])/gh*100}%`;
       box.append(d);
       if(k===0&&a.note){const p=document.createElement('div');p.className='pin';p.textContent='📝';p.title=a.note;p.style.cssText=`left:${r[0]/gw*100}%;top:${r[1]/gh*100}%`;box.append(p);}
     });
@@ -418,7 +428,7 @@ async function addAnn(type){
   if(!r){$('status').textContent='Cannot locate this sentence on the page.';return;}
   let note='';
   if(type==='note'){note=prompt('Note for this sentence:','');if(note===null)return;note=note.trim();}
-  anns.push({page:info.n,type,rects:rectsFor(g,r).map(x=>x.map(v=>+v.toFixed(2))),note,text:sents[i].t.slice(0,160)});
+  anns.push({page:info.n,type,color:COLORS[prefs.annColor||0][1],rects:rectsFor(g,r).map(x=>x.map(v=>+v.toFixed(2))),note,text:sents[i].t.slice(0,160)});
   saveAnns();drawAnns();
   $('status').textContent=({highlight:'Highlighted',underline:'Underlined',note:'Note added'})[type]+' (not in the PDF until you press 💾)';
 }
@@ -427,7 +437,6 @@ async function buildAnnotated(){
   const {PDFDocument,PDFName,PDFArray,PDFHexString,PDFString}=PDFLib;
   const pdf=await PDFDocument.load(await curFile.arrayBuffer(),{ignoreEncryption:true});
   const doc=await getPv(),ctx=pdf.context;
-  const colors={highlight:[1,0.85,0],underline:[0.88,0.1,0.1],note:[0.3,0.65,1]};
   for(const a of anns){
     const vp=(await doc.getPage(a.page)).getViewport({scale:1}),q=[];
     for(const [x0,y0,x1,y1] of a.rects){
@@ -436,7 +445,7 @@ async function buildAnnotated(){
     }
     const xs=q.filter((_,k)=>k%2===0),ys=q.filter((_,k)=>k%2===1);
     const d={Type:'Annot',Subtype:a.type==='underline'?'Underline':'Highlight',Rect:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
-      QuadPoints:q,C:colors[a.type],F:4,T:PDFHexString.fromText('Reader'),M:PDFString.fromDate(new Date())};
+      QuadPoints:q,C:a.color||DEFAULT_C[a.type],F:4,T:PDFHexString.fromText('Reader'),M:PDFString.fromDate(new Date())};
     if(a.type!=='underline')d.CA=0.5;
     const annot=ctx.obj(d);
     if(a.note)annot.set(PDFName.of('Contents'),PDFHexString.fromText(a.note));
@@ -466,6 +475,14 @@ $('saveGo').onclick=async()=>{
   }catch(e){if(e.name!=='AbortError'){dbg('share failed: '+e.message);const a=document.createElement('a');a.href=URL.createObjectURL(outFile);a.download=outFile.name;document.body.append(a);a.click();a.remove();}}
 };
 $('saveClose').onclick=()=>{$('saveDlg').style.display='none';};
+function paintPalette(){
+  const c=COLORS[prefs.annColor||0][1];$('fDot').style.background=rgb(c,1);
+  const pal=$('palette');pal.textContent='';
+  COLORS.forEach(([name,col],k)=>{const b=document.createElement('button');b.title=name;b.style.background=rgb(col,1);if(k===(prefs.annColor||0))b.className='sel';
+    b.onclick=()=>{prefs.annColor=k;save();paintPalette();pal.classList.remove('open');};pal.append(b);});
+}
+paintPalette();
+$('fColor').onclick=()=>$('palette').classList.toggle('open');
 $('fHl').onclick=()=>addAnn('highlight');$('fUl').onclick=()=>addAnn('underline');$('fNote').onclick=()=>addAnn('note');
 $('fUndo').onclick=()=>{if(anns.pop()){saveAnns();drawAnns();}};
 $('fSave').onclick=saveAnn;
