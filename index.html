@@ -46,8 +46,9 @@
     <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
     <label><input type="checkbox" id="focus" checked> Dim</label>
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
+    <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v10</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v11</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
@@ -57,7 +58,7 @@
 <script>
 const $=id=>document.getElementById(id);
 const VOICES=["af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis"];
-const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,force:false,voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
+const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,force:false,cpu:false,voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
 const save=()=>localStorage.setItem('prefs',JSON.stringify(prefs));
 
 let sents=[],cur=-1,gen=0,playing=false,paused=false,cache=new Map();
@@ -68,7 +69,7 @@ function applyPrefs(){
   document.documentElement.style.setProperty('--size',prefs.size+'px');
   document.body.classList.toggle('light',prefs.theme==='light');
   document.body.classList.toggle('focus',prefs.focus);
-  $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;$('ocrForce').checked=prefs.force;
+  $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;$('ocrForce').checked=prefs.force;$('cpuOn').checked=prefs.cpu;
   $('speed').value=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';
   au.playbackRate=prefs.speed;
 }
@@ -103,7 +104,7 @@ function showReading(on){
   document.body.classList.toggle('reading',on);
 }
 
-const LOG=[];const BUILD='v10';
+const LOG=[];const BUILD='v11';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>60)LOG.shift();const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -114,11 +115,12 @@ function wire(w,label){
   w.onerror=e=>{dbg(label+' worker error: '+(e.message||'?'));$('status').textContent=label+' failed to load: '+(e.message||'see Log');};
   return w;
 }
-const worker=wire(new Worker('worker.js'+location.search,{type:'module'}),'Voice');
+const qs=(()=>{const q=new URLSearchParams(location.search);if(prefs.cpu)q.set('gpu','0');const t=q.toString();return t?'?'+t:'';})();
+const worker=wire(new Worker('worker.js'+qs,{type:'module'}),'Voice');
 let koWorker=null,koReady=null;
 function getKo(){
   if(!koWorker){
-    koWorker=wire(new Worker('ko-worker.js'+location.search,{type:'module'}),'Korean voice');
+    koWorker=wire(new Worker('ko-worker.js'+qs,{type:'module'}),'Korean voice');
     $('status').textContent='Loading Korean voice (first time downloads about 270 MB)…';
     koReady=ask({type:'init'},koWorker).then(r=>{$('status').textContent='Korean voice ready ('+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
       .catch(e=>{koWorker=null;koReady=null;throw e;});
@@ -345,6 +347,7 @@ $('voice').onchange=e=>{prefs.voice=e.target.value;save();cache.clear();};
 $('voiceKo').onchange=e=>{prefs.voiceKo=e.target.value;save();cache.clear();};
 $('theme').onchange=e=>{prefs.theme=e.target.value;applyPrefs();save();};
 $('ocrOn').onchange=e=>{prefs.ocr=e.target.checked;save();};
+$('cpuOn').onchange=e=>{prefs.cpu=e.target.checked;save();location.reload();};
 $('ocrForce').onchange=e=>{prefs.force=e.target.checked;if(e.target.checked){prefs.ocr=true;$('ocrOn').checked=true;}save();};
 $('focus').onchange=e=>{prefs.focus=e.target.checked;applyPrefs();save();};
 $('fm').onclick=()=>{prefs.size=Math.max(14,prefs.size-2);applyPrefs();save();};
