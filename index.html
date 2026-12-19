@@ -26,14 +26,19 @@
   .s.cur{background:var(--hl);color:var(--hlfg)!important}
   #status{font-size:13px;opacity:.7;margin-left:auto}
   #lock{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:30px;text-align:center;background:var(--bg)}
+  #pv{position:fixed;inset:0;display:none;flex-direction:column;background:var(--bg);z-index:50}
+  #pv .pvbar{display:flex;gap:8px;align-items:center;padding:8px;justify-content:center}
+  #pv .pvbody{flex:1;overflow:auto;text-align:center;-webkit-overflow-scrolling:touch}
+  #pv canvas{max-width:100%;height:auto;background:#fff}
 </style>
 </head>
 <body class="focus">
+<div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button><button id="pvClose">Close</button></div><div class="pvbody"><canvas id="pvCanvas"></canvas></div></div>
 <div id="app">
   <div class="bar">
     <button class="main" id="play">▶ Play</button>
     <button id="prev">⏮</button><button id="next">⏭</button><button id="stop">■</button>
-    <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="paste">Paste</button><button id="edit">Edit</button>
+    <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="pageBtn" title="Show the original PDF page (figures, tables, images)" hidden>Page</button><button id="paste">Paste</button><button id="edit">Edit</button>
     <label>Speed <input type="range" id="speed" min="0.6" max="2.2" step="0.1" value="1"><span id="spv">1.0×</span></label>
     <select id="voice"><option>af_heart</option></select>
     <select id="voiceKo" title="Korean voice"></select>
@@ -254,8 +259,23 @@ function garbledKo(t){
   let c=0;for(const x of h)if('이다의에는을를가은고하지서로한인도과와기리사스대나'.includes(x))c++;
   return c/h.length<0.15;
 }
+let curFile=null,curDoc=null,pvN=1;
+function pageNow(){let n=1;if(cur>=0&&sents[cur])for(const p of pageAt){if(p.start<=sents[cur].start)n=p.n;}return n;}
+async function showPv(n){
+  if(!curFile)return;
+  if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
+  if(!curDoc)curDoc=await pdfjs.getDocument({data:await curFile.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
+  pvN=Math.max(1,Math.min(curDoc.numPages,n));$('pvNum').textContent=`Page ${pvN} / ${curDoc.numPages}`;
+  const page=await curDoc.getPage(pvN),v1=page.getViewport({scale:1});
+  const vp=page.getViewport({scale:Math.min(3,Math.max(1,1400/v1.width))}),c=$('pvCanvas');
+  c.width=Math.round(vp.width);c.height=Math.round(vp.height);
+  await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+}
+$('pageBtn').onclick=()=>{$('pv').style.display='flex';showPv(pageNow());};
+$('pvClose').onclick=()=>{$('pv').style.display='none';};
+$('pvPrev').onclick=()=>showPv(pvN-1);$('pvNext').onclick=()=>showPv(pvN+1);
 async function loadPdf(file){
-  const token=++loadToken;
+  const token=++loadToken;curFile=file;curDoc=null;$('pageBtn').hidden=false;
   const cacheKey='pdf2'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
   try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
@@ -295,7 +315,7 @@ $('file').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   stop();loadToken++;loading=false;$('ocr').textContent='';
   try{
-    if(/\.txt$/i.test(f.name)||f.type==='text/plain'){const t=await f.text();$('text').value=t;prefs.text=t;save();$('status').textContent=f.name.slice(0,30)+' loaded';}
+    if(/\.txt$/i.test(f.name)||f.type==='text/plain'){curFile=null;$('pageBtn').hidden=true;const t=await f.text();$('text').value=t;prefs.text=t;save();$('status').textContent=f.name.slice(0,30)+' loaded';}
     else{await loadPdf(f);}
   }catch(err){$('ocr').textContent='';$('status').textContent=err.message;alert(err.message);}
 };
