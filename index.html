@@ -228,7 +228,11 @@ $('edit').onclick=stop;
 $('pdf').onclick=()=>$('file').click();
 let pdfjs=null,tess=null,loadToken=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const clean=t=>t.replace(/\r/g,'').replace(/(\w)-\n(\w)/g,'$1$2').replace(/([^.!?:\n])\n(?!\n)/g,'$1 ').replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
+// Web pages saved as PDF leave image addresses and tracking links in the text; reading them aloud is noise.
+const stripLinks=t=>t.replace(/\(?\b(?:https?:\/\/|www\.|data:image)[^\s)\]]*\)?/gi,' ')
+  .replace(/\S+\.(?:png|jpe?g|gif|webp|svg|avif|bmp)(?:\?\S*)?/gi,' ')
+  .replace(/[A-Za-z0-9_%=+\/.\-]{40,}/g,' ');
+const clean=t=>stripLinks(t).replace(/\r/g,'').replace(/(\w)-\n(\w)/g,'$1$2').replace(/([^.!?:\n])\n(?!\n)/g,'$1 ').replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
 const letters=t=>(t.match(/\p{L}|\p{N}/gu)||[]).length;
 function loadScript(src){return new Promise((res,rej)=>{const e=document.createElement('script');e.src=src;e.onload=res;e.onerror=()=>rej(new Error('Could not load '+src));document.head.append(e);});}
 async function getOcr(){
@@ -276,7 +280,7 @@ $('pvClose').onclick=()=>{$('pv').style.display='none';};
 $('pvPrev').onclick=()=>showPv(pvN-1);$('pvNext').onclick=()=>showPv(pvN+1);
 async function loadPdf(file){
   const token=++loadToken;curFile=file;curDoc=null;$('pageBtn').hidden=false;
-  const cacheKey='pdf2'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
+  const cacheKey='pdf3'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
   try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
   const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
