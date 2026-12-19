@@ -1,5 +1,5 @@
 // Caches the app and the voice model so it works with no internet after the first load.
-const CACHE = "reader-offline-v9";
+const CACHE = "reader-offline-v10";
 const SHELL = ["./", "./index.html", "./worker.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png", "./apple-touch-icon.png",
   "./vendor/kokoro.web.js", "./ort/ort-wasm-simd-threaded.jsep.mjs",
   "./ort/ort-wasm-simd-threaded.jsep.wasm", "./pdfjs/pdf.min.mjs", "./pdfjs/pdf.worker.min.mjs",
@@ -18,6 +18,15 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const path = new URL(req.url).pathname;
+  const small = /\/(index\.html|sw\.js|worker\.js|ko-worker\.js|manifest\.webmanifest)?$/.test(path);
+  if (small) {                      // app code: newest copy first so fixes arrive at once; cached copy only when offline
+    e.respondWith(caches.open(CACHE).then(async (c) => {
+      try { const res = await fetch(req, { cache: "no-cache" }); if (res.ok) c.put(req, res.clone()); return res; }
+      catch { return (await c.match(req, { ignoreSearch: true })) || Response.error(); }
+    }));
+    return;
+  }
   e.respondWith(caches.open(CACHE).then(async (c) => {
     const hit = await c.match(req, { ignoreSearch: true });
     if (hit) return hit;

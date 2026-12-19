@@ -47,7 +47,8 @@
     <label><input type="checkbox" id="focus" checked> Dim</label>
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v10</span>
+    <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
   <div id="view"></div>
@@ -102,11 +103,15 @@ function showReading(on){
   document.body.classList.toggle('reading',on);
 }
 
+const LOG=[];const BUILD='v10';
+function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>60)LOG.shift();const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
+addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
+dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
 let wid=0;const pend=new Map();let modelReady=false;
 function wire(w,label){
   w.onmessage=e=>{const p=pend.get(e.data.id);if(!p)return;pend.delete(e.data.id);
     e.data.ok?p.res(e.data):p.rej(new Error(e.data.error||label+' error'));};
-  w.onerror=e=>{$('status').textContent=label+' failed to load: '+(e.message||'see console');};
+  w.onerror=e=>{dbg(label+' worker error: '+(e.message||'?'));$('status').textContent=label+' failed to load: '+(e.message||'see Log');};
   return w;
 }
 const worker=wire(new Worker('worker.js'+location.search,{type:'module'}),'Voice');
@@ -123,7 +128,7 @@ function getKo(){
 function ask(msg,w=worker){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});w.postMessage({id,...msg});});}
 $('status').textContent='Loading voice (first time downloads about 170 MB)…';
 ask({type:'init'}).then(r=>{modelReady=true;$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
-  .catch(e=>{$('status').textContent=e.message;});
+  .catch(e=>{dbg('English voice init: '+e.message);$('status').textContent=e.message;});
 const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,l=(t.match(/[A-Za-z]/g)||[]).length;return h>0&&h>=l;};
 let chain=Promise.resolve();  // one synthesis at a time
 let rtfs=[];
@@ -135,6 +140,7 @@ function fetchAudio(i){
     if(ko){await getKo();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voiceKo},koWorker);}
     else r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice});
     rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
+    dbg((ko?'ko':'en')+' sentence '+i+': '+r.wav.byteLength+' bytes, peak '+(+r.peak).toFixed(2)+', '+(+r.rtf).toFixed(2)+' rtf');
     if(r.bad||r.peak<0.01)console.warn('Voice produced silence for:',sents[i].t);
     return URL.createObjectURL(new Blob([r.wav],{type:'audio/wav'}));}));
   chain=p.catch(()=>{});
@@ -162,7 +168,8 @@ async function playIndex(i){
     setMedia(sents[i].t);
   }catch(e){
     if(g!==gen)return;
-    $('status').textContent=e.message||'Playback problem';
+    dbg('play failed: '+(e.name||'')+' '+(e.message||''));
+    $('status').textContent=(e.name==='NotAllowedError'?'The browser blocked sound. Tap Play again.':(e.message||'Playback problem'));
     setPlayLabel('▶ Play');playing=false;
   }
 }
@@ -195,6 +202,10 @@ function finish(){
   if('mediaSession' in navigator)navigator.mediaSession.playbackState='none';
 }
 
+// iOS/Android only allow sound that starts from a tap. Playing a silent clip inside the tap unlocks the <audio> element
+// so the real speech (which is ready a moment later) can play.
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function unlockAudio(){try{au.src=SILENT;const pr=au.play();if(pr&&pr.catch)pr.catch(()=>{});}catch{}}
 function start(i=0){
   const text=$('text').value;prefs.text=text;save();
   sents=split(text);cache.clear();
@@ -204,7 +215,7 @@ function start(i=0){
   playIndex(i);
 }
 function toggle(){
-  if(!playing){start(cur>=0?cur:0);return;}
+  if(!playing){unlockAudio();start(cur>=0?cur:0);return;}
   if(paused){paused=false;au.play();setPlayLabel('⏸ Pause');}
   else{paused=true;au.pause();setPlayLabel('▶ Resume');}
 }
@@ -220,6 +231,7 @@ function setMedia(title){
   h('previoustrack',()=>playing&&playIndex(Math.max(0,cur-1)));
 }
 
+$('logBtn').onclick=e=>{e.preventDefault();const d=$('dbg');d.style.display=d.style.display==='none'?'block':'none';d.textContent=LOG.join('\n');};
 $('play').onclick=toggle;
 $('stop').onclick=stop;
 $('next').onclick=()=>playing&&playIndex(cur+1);
