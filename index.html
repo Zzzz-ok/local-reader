@@ -41,6 +41,7 @@
     <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
     <label><input type="checkbox" id="focus" checked> Dim</label>
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
+    <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
     <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span>
   </div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
@@ -50,7 +51,7 @@
 <script>
 const $=id=>document.getElementById(id);
 const VOICES=["af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis"];
-const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
+const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,force:false,voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
 const save=()=>localStorage.setItem('prefs',JSON.stringify(prefs));
 
 let sents=[],cur=-1,gen=0,playing=false,paused=false,cache=new Map();
@@ -61,7 +62,7 @@ function applyPrefs(){
   document.documentElement.style.setProperty('--size',prefs.size+'px');
   document.body.classList.toggle('light',prefs.theme==='light');
   document.body.classList.toggle('focus',prefs.focus);
-  $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;
+  $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;$('ocrForce').checked=prefs.force;
   $('speed').value=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';
   au.playbackRate=prefs.speed;
 }
@@ -246,9 +247,16 @@ async function ocrPage(page){
 }
 // Loads a PDF page by page. Text pages are read directly; image-only pages are OCR'd.
 // Reading can begin as soon as the first page is ready.
+// Real Korean is full of common particles/endings. If a page has plenty of Hangul but almost none of them,
+// the PDF's font table is mapping glyphs to the wrong characters, so its text layer can't be trusted.
+function garbledKo(t){
+  const h=t.match(/[\uAC00-\uD7A3]/g)||[];if(h.length<30)return false;
+  let c=0;for(const x of h)if('이다의에는을를가은고하지서로한인도과와기리사스대나'.includes(x))c++;
+  return c/h.length<0.15;
+}
 async function loadPdf(file){
   const token=++loadToken;
-  const cacheKey='pdf:'+file.name+':'+file.size+':'+file.lastModified;
+  const cacheKey='pdf2'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
   try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
   const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
@@ -261,7 +269,7 @@ async function loadPdf(file){
       let t='';for(const it of tc.items){t+=it.str;t+=it.hasEOL?'\n':'';}
       t=clean(t);
       const junk=(t.match(/[\uE000-\uF8FF\uFFFD]/g)||[]).length;   // unmapped glyphs from broken font tables
-      if(letters(t)<20||junk>t.length*0.08){
+      if(prefs.force||letters(t)<20||junk>t.length*0.08||garbledKo(t)){
         if(!prefs.ocr){skipped++;$('ocr').textContent=`Page ${n} of ${doc.numPages} (no text, OCR off)`;continue;}
         usedOcr=true;
         while(playing&&!paused&&n-readingPage()>3){await sleep(500);if(token!==loadToken)return;} // don't outrun the reader
@@ -301,6 +309,7 @@ $('voice').onchange=e=>{prefs.voice=e.target.value;save();cache.clear();};
 $('voiceKo').onchange=e=>{prefs.voiceKo=e.target.value;save();cache.clear();};
 $('theme').onchange=e=>{prefs.theme=e.target.value;applyPrefs();save();};
 $('ocrOn').onchange=e=>{prefs.ocr=e.target.checked;save();};
+$('ocrForce').onchange=e=>{prefs.force=e.target.checked;if(e.target.checked){prefs.ocr=true;$('ocrOn').checked=true;}save();};
 $('focus').onchange=e=>{prefs.focus=e.target.checked;applyPrefs();save();};
 $('fm').onclick=()=>{prefs.size=Math.max(14,prefs.size-2);applyPrefs();save();};
 $('fp').onclick=()=>{prefs.size=Math.min(56,prefs.size+2);applyPrefs();save();};
