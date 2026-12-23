@@ -64,13 +64,16 @@
     <label>Speed <input type="range" id="speed" min="0.6" max="4" step="0.1" value="1"><span id="spv">1.0×</span></label>
     <select id="voice"><option>af_heart</option></select>
     <select id="voiceKo" title="Korean voice"></select>
+    <label title="Use the voices built into this device. Starts instantly, no waiting between sentences."><input type="checkbox" id="sysOn"> Device voice (instant)</label>
+    <select id="sysEn" title="Device voice for English" style="max-width:150px" hidden></select>
+    <select id="sysKo" title="Device voice for Korean" style="max-width:150px" hidden></select>
     <button id="fm">A−</button><button id="fp">A+</button>
     <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
     <label><input type="checkbox" id="focus" checked> Dim</label>
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v23</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v24</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
@@ -85,7 +88,7 @@
 <script>
 const $=id=>document.getElementById(id);
 const VOICES=["af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis"];
-const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,force:false,cpu:false,voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
+const prefs=Object.assign({size:22,theme:'dark',speed:1,voice:'af_heart',focus:true,ocr:true,force:false,cpu:false,sys:false,sysEn:'',sysKo:'',voiceKo:'F1',text:''},JSON.parse(localStorage.getItem('prefs')||'{}'));
 const save=()=>localStorage.setItem('prefs',JSON.stringify(prefs));
 
 let sents=[],cur=-1,gen=0,playing=false,paused=false,cache=new Map();
@@ -149,7 +152,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v23';
+const BUILD='v24';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -210,6 +213,33 @@ function fetchAudio(i){
 function prefetch(i){for(let j=i+1;j<=i+5&&j<sents.length;j++)fetchAudio(j).catch(()=>{});
   if(rtfs.length){const a=rtfs.reduce((x,y)=>x+y)/rtfs.length;$('status').textContent=`${i+1} / ${sents.length} · voice speed ${(1/a).toFixed(1)}× real-time`;}}
 
+// ---- Device voices (built into macOS / iOS / Windows / Android): nothing to generate, so no gaps on slow browsers.
+const synth=window.speechSynthesis;let utter=null;            // keep a reference or Safari may never report the end
+const sysList=lang=>synth?synth.getVoices().filter(v=>v.localService&&v.lang.toLowerCase().startsWith(lang)):[];
+function sysPick(lang){
+  const all=sysList(lang),want=lang==='ko'?prefs.sysKo:prefs.sysEn;
+  return all.find(v=>v.name===want)||all.find(v=>v.name.startsWith(lang==='ko'?'Yuna':'Samantha'))||all.find(v=>v.default)||all[0];
+}
+function sysStop(){if(synth)synth.cancel();}
+function sysSpeak(i,g){
+  sysStop();
+  const ko=isKo(sents[i].t),u=utter=new SpeechSynthesisUtterance(sents[i].t),v=sysPick(ko?'ko':'en');
+  if(v)u.voice=v;u.lang=v?v.lang:(ko?'ko-KR':'en-US');u.rate=prefs.speed;
+  u.onend=()=>{if(g===gen&&playing&&!paused)playIndex(cur+1);};
+  u.onerror=e=>{if(g!==gen||e.error==='interrupted'||e.error==='canceled')return;
+    dbg('device voice failed: '+e.error);$('status').textContent='Device voice failed: '+e.error;setPlayLabel('▶ Play');playing=false;};
+  synth.speak(u);synth.resume();
+}
+function paintSys(){
+  if(!synth){$('sysOn').parentElement.hidden=true;return;}
+  $('sysOn').checked=prefs.sys;
+  for(const [id,lang] of [['sysEn','en'],['sysKo','ko']]){
+    const sel=$(id),pick=sysPick(lang);sel.textContent='';
+    for(const v of sysList(lang)){const o=document.createElement('option');o.value=v.name;o.textContent=v.name;sel.append(o);}
+    if(pick)sel.value=pick.name;sel.hidden=!prefs.sys||!sel.options.length;
+  }
+  $('voice').hidden=$('voiceKo').hidden=prefs.sys;
+}
 async function playIndex(i){
   const g=++gen;cur=i;annIdx=i;
   if(i>=sents.length&&loading&&playing){waiting=true;$('status').textContent='Waiting for the next page…';return;}
@@ -218,6 +248,10 @@ async function playIndex(i){
   const el=document.querySelector(`.s[data-i="${i}"]`);
   if(el){el.classList.add('cur');el.scrollIntoView({block:'center',behavior:'smooth'});}
   $('status').textContent=`${i+1} / ${sents.length}`;
+  if(prefs.sys&&synth){
+    au.pause();sysSpeak(i,g);setMedia(sents[i].t);
+    pvUpdate(i).catch(e=>dbg('page view: '+e.message));return;
+  }
   try{
     const url=await fetchAudio(i,g);
     if(g!==gen)return;
@@ -233,7 +267,7 @@ async function playIndex(i){
     setPlayLabel('▶ Play');playing=false;
   }
 }
-au.onended=()=>{if(au.src.startsWith('data:'))return;   // the silent unlock clip, not a sentence
+au.onended=()=>{if(prefs.sys||au.src.startsWith('data:'))return;   // the silent unlock clip, not a sentence
   if(playing&&!paused)playIndex(cur+1);};
 // Add newly loaded text to the page; if we are reading, extend the reading view too.
 function appendText(t,pageNum){
@@ -257,7 +291,7 @@ function readingPage(){
 
 function setPlayLabel(t){$('play').textContent=t;}
 function finish(){
-  playing=false;paused=false;gen++;au.pause();setPlayLabel('▶ Play');
+  playing=false;paused=false;gen++;au.pause();sysStop();setPlayLabel('▶ Play');
   document.querySelectorAll('.s.cur').forEach(e=>e.classList.remove('cur'));
   document.body.classList.remove('reading');$('status').textContent='Done';cur=-1;$('pvHl').textContent='';
   if('mediaSession' in navigator)navigator.mediaSession.playbackState='none';
@@ -277,8 +311,9 @@ function start(i=0){
 }
 function toggle(){
   if(!playing){unlockAudio();start(cur>=0?cur:0);return;}
-  if(paused){paused=false;au.play();setPlayLabel('⏸ Pause');}
-  else{paused=true;au.pause();setPlayLabel('▶ Resume');}
+  // Pausing device voices is unreliable in several browsers, so stop and later repeat the sentence from its start.
+  if(paused){paused=false;setPlayLabel('⏸ Pause');if(prefs.sys)playIndex(cur);else au.play();}
+  else{paused=true;setPlayLabel('▶ Resume');if(prefs.sys){gen++;sysStop();}else au.pause();}
 }
 function stop(){finish();showReading(false);}
 
@@ -555,6 +590,14 @@ function paintPalette(){
     b.onclick=()=>{prefs.annColor=k;save();paintPalette();pal.classList.remove('open');};pal.append(b);});
 }
 paintPalette();
+paintSys();if(synth)synth.addEventListener('voiceschanged',paintSys);
+addEventListener('pagehide',sysStop);
+const sysRestart=()=>{gen++;au.pause();sysStop();if(playing&&!paused)playIndex(cur);};
+$('sysOn').onchange=e=>{prefs.sys=e.target.checked;save();paintSys();
+  if(paused){paused=false;setPlayLabel('⏸ Pause');}       // the other voice can't resume mid-sentence
+  sysRestart();};
+$('sysEn').onchange=e=>{prefs.sysEn=e.target.value;save();sysRestart();};
+$('sysKo').onchange=e=>{prefs.sysKo=e.target.value;save();sysRestart();};
 $('fColor').onclick=()=>$('palette').classList.toggle('open');
 $('fHl').onclick=()=>addAnn('highlight');$('fUl').onclick=()=>addAnn('underline');$('fNote').onclick=()=>addAnn('note');
 $('fUndo').onclick=()=>{if(anns.pop()){saveAnns();drawAnns();}};
