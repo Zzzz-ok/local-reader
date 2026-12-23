@@ -29,14 +29,15 @@
   #pv{display:none;flex:1;min-height:0;flex-direction:column}
   #pv .pvbar{display:flex;gap:8px;align-items:center;padding:6px;justify-content:center;font-size:14px}
   #pv .pvbody{flex:1;overflow:auto;text-align:center;-webkit-overflow-scrolling:touch}
-  .pvwrap{position:relative;display:inline-block;width:calc(min(100%,1400px) * var(--zoom,1));line-height:0;vertical-align:top}
-  #pv canvas{width:100%;height:auto;background:#fff;display:block}
-  #pvHl,#pvAnn{position:absolute;inset:0;pointer-events:none}
-  #pvAnn div{position:absolute}
-  #pvAnn .ah{background:rgba(255,200,0,.45);mix-blend-mode:multiply}
-  #pvAnn .an{background:rgba(70,160,255,.38);mix-blend-mode:multiply}
-  #pvAnn .au{border-bottom:2px solid #e02020}
-  #pvAnn .pin{font-size:13px;line-height:1;transform:translate(-110%,-30%)}
+  .pvwrap{position:relative;width:calc(min(100%,1400px) * var(--zoom,1));margin:0 auto 10px;background:#fff;line-height:0;text-align:left}
+  #pv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #pvPages{padding-bottom:80px}            /* room so the last lines aren't under the tool bar */
+  .pvHl,.pvAnn{position:absolute;inset:0;pointer-events:none}
+  .pvAnn div{position:absolute}
+  .pvAnn .ah{background:rgba(255,200,0,.45);mix-blend-mode:multiply}
+  .pvAnn .an{background:rgba(70,160,255,.38);mix-blend-mode:multiply}
+  .pvAnn .au{border-bottom:2px solid #e02020}
+  .pvAnn .pin{font-size:13px;line-height:1;transform:translate(-110%,-30%)}
   body.nobar .bar,body.nobar #pv .pvbar{display:none}
   #fab{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom));background:var(--bar);border-radius:18px;padding:6px;gap:4px;box-shadow:0 2px 12px #0007;z-index:20}
   body.pvmode #fab{display:flex}
@@ -52,7 +53,7 @@
   #saveDlg{display:none;position:fixed;inset:0;background:#000a;z-index:60;align-items:center;justify-content:center}
   #saveDlg .box{background:var(--bar);padding:20px;border-radius:14px;max-width:320px;text-align:center;line-height:1.5}
   #saveDlg button{margin:6px}
-  #pvHl div{position:absolute;background:rgba(255,200,0,.42);mix-blend-mode:multiply;border-radius:3px;pointer-events:none}
+  .pvHl div{position:absolute;background:rgba(255,200,0,.42);mix-blend-mode:multiply;border-radius:3px;pointer-events:none}
 </style>
 </head>
 <body class="focus">
@@ -74,10 +75,10 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v28</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v29</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
-  <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
+  <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
   <textarea id="text" placeholder="Paste or type text here, then press Play. Tap any sentence while reading to jump to it."></textarea>
   <div id="view"></div>
 </div>
@@ -158,7 +159,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v28';
+const BUILD='v29';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -299,7 +300,7 @@ function setPlayLabel(t){$('play').textContent=t;}
 function finish(){
   playing=false;paused=false;gen++;au.pause();sysStop();setPlayLabel('▶ Play');
   document.querySelectorAll('.s.cur').forEach(e=>e.classList.remove('cur'));
-  document.body.classList.remove('reading');$('status').textContent='Done';cur=-1;$('pvHl').textContent='';
+  document.body.classList.remove('reading');$('status').textContent='Done';cur=-1;clearHl();
   if('mediaSession' in navigator)navigator.mediaSession.playbackState='none';
 }
 
@@ -462,67 +463,120 @@ function pageInfo(i){
   const p=pageAt[k]||{start:0,n:1},nx=pageAt[k+1];
   return {n:p.n,start:p.start,end:nx?nx.start:$('text').value.length};
 }
+let pvDocFor=null,pvDocP=null;
 async function getPv(){
   if(!curFile)return null;
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
-  if(!curDoc)curDoc=await pdfjs.getDocument({data:await curFile.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
-  return curDoc;
+  if(pvDocFor!==curFile){
+    pvDocFor=curFile;
+    pvDocP=curFile.arrayBuffer().then(data=>pdfjs.getDocument({data,cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise);
+  }
+  curDoc=await pvDocP;return curDoc;
 }
-let pvTask=null;
+// All pages sit one under another; only those near the screen are actually drawn, to save memory.
+let pvPages=new Map(),pvBuiltFor=null,pvBuildP=null,pvSeen=null;
+const clearHl=()=>document.querySelectorAll('.pvHl').forEach(e=>e.textContent='');
+async function buildPages(){
+  const doc=await getPv();if(!doc)return null;
+  if(pvBuiltFor!==doc){
+    pvBuiltFor=doc;
+    pvBuildP=(async()=>{
+      const v=(await doc.getPage(1)).getViewport({scale:1});
+      if(pvBuiltFor!==doc)return;
+      if(pvSeen)pvSeen.disconnect();
+      pvPages=new Map();const box=$('pvPages');box.textContent='';$('pvBody').scrollTop=0;pvN=1;
+      pvSeen=new IntersectionObserver(es=>{for(const e of es){const n=+e.target.dataset.n;if(e.isIntersecting)renderPage(n).catch(x=>dbg('page '+n+': '+x.message));else freePage(n);}},{root:$('pvBody'),rootMargin:'100% 0px'});
+      for(let n=1;n<=doc.numPages;n++){
+        const el=document.createElement('div');el.className='pvwrap';el.dataset.n=n;el.style.aspectRatio=v.width+'/'+v.height;
+        const canvas=document.createElement('canvas'),ann=document.createElement('div'),hl=document.createElement('div');
+        canvas.width=canvas.height=0;ann.className='pvAnn';hl.className='pvHl';el.append(canvas,ann,hl);box.append(el);
+        pvPages.set(n,{el,canvas,ann,hl,key:null,task:null,done:null});pvSeen.observe(el);
+      }
+      $('pvNum').textContent=`Page 1 / ${doc.numPages}`;
+    })();
+  }
+  await pvBuildP;return doc;
+}
+function renderPage(n){
+  const pg=pvPages.get(n),doc=pvBuiltFor;if(!pg)return Promise.resolve();
+  const key=prefs.zoom||1;
+  if(pg.key===key)return pg.done;
+  if(pg.task)pg.task.cancel();
+  pg.key=key;
+  return pg.done=(async()=>{
+    const page=await doc.getPage(n),v1=page.getViewport({scale:1});
+    if(pg.key!==key)return;
+    const vp=page.getViewport({scale:Math.min(5,Math.max(1,Math.min(3000,1400*Math.max(1,key))/v1.width))});   // sharper when zoomed in
+    pg.el.style.aspectRatio=v1.width+'/'+v1.height;pg.canvas.width=Math.round(vp.width);pg.canvas.height=Math.round(vp.height);
+    const task=pg.task=page.render({canvasContext:pg.canvas.getContext('2d'),viewport:vp});
+    try{await task.promise;}catch(e){if(e.name==='RenderingCancelledException')return;pg.key=null;throw e;}
+    if(!pageGeo.has(n)){try{pageGeo.set(n,geoFromItems((await page.getTextContent()).items,page));}catch{}}
+    drawAnns(n);
+  })();
+}
+function freePage(n){
+  const pg=pvPages.get(n);if(!pg||!pg.key)return;
+  if(pg.task)pg.task.cancel();pg.key=null;pg.canvas.width=pg.canvas.height=0;
+}
 async function showPv(n){
-  const doc=await getPv();if(!doc)return;
-  pvN=Math.max(1,Math.min(doc.numPages,n));const my=pvN;$('pvNum').textContent=`Page ${pvN} / ${doc.numPages}`;
-  const page=await doc.getPage(my),v1=page.getViewport({scale:1});
-  const vp=page.getViewport({scale:Math.min(5,Math.max(1,Math.min(3000,1400*Math.max(1,prefs.zoom||1))/v1.width))}),c=$('pvCanvas');   // sharper when zoomed in
-  c.width=Math.round(vp.width);c.height=Math.round(vp.height);
-  $('pvHl').textContent='';drawAnns();
-  if(pvTask){pvTask.cancel();pvTask=null;}
-  if(my!==pvN)return;
-  const task=pvTask=page.render({canvasContext:c.getContext('2d'),viewport:vp});
-  try{await task.promise;}catch(e){if(e.name==='RenderingCancelledException')return;throw e;}
-  if(!pageGeo.has(my)){try{pageGeo.set(my,geoFromItems((await page.getTextContent()).items,page));}catch{}}
+  const doc=await buildPages();if(!doc)return;
+  n=Math.max(1,Math.min(doc.numPages,n));const pg=pvPages.get(n),b=$('pvBody');if(!pg)return;
+  pvN=n;$('pvNum').textContent=`Page ${n} / ${doc.numPages}`;
+  b.scrollTop+=pg.el.getBoundingClientRect().top-b.getBoundingClientRect().top;
+  await renderPage(n);
 }
 async function pvUpdate(i){
   if(!pvOn||!sents[i])return;
   const info=pageInfo(i);
-  if(info.n!==pvN||!$('pvCanvas').width)await showPv(info.n);
-  const g=pageGeo.get(info.n);const hl=$('pvHl');hl.textContent='';
-  if(!g)return;
+  if(!await buildPages())return;
+  await renderPage(info.n);
+  const pg=pvPages.get(info.n),g=pageGeo.get(info.n);clearHl();
+  if(!pg||!g||cur>=0&&playing&&i!==cur)return;             // a newer sentence took over while drawing
   const frac=(sents[i].start-info.start)/Math.max(1,info.end-info.start);
-  const r=findRange(g,sents[i].t,frac);if(!r)return;
+  const r=findRange(g,sents[i].t,frac);
+  if(!r){pg.el.scrollIntoView({block:'nearest'});return;}
   let first=null;
   for(const [x0,y0,x1,y1] of rectsFor(g,r)){
     const d=document.createElement('div');
     d.style.cssText=`left:${x0/g.w*100}%;top:${y0/g.h*100}%;width:${(x1-x0)/g.w*100}%;height:${(y1-y0)/g.h*100}%`;
-    hl.append(d);first=first||d;
+    pg.hl.append(d);first=first||d;
   }
-  if(first)first.scrollIntoView({block:'center',behavior:'smooth'});
+  if(first)first.scrollIntoView({block:'center',inline:'nearest',behavior:'smooth'});
 }
+// Keep the page number up to date while scrolling by hand.
+$('pvBody').addEventListener('scroll',()=>{
+  const b=$('pvBody').getBoundingClientRect(),mid=b.top+b.height/2;
+  for(const [n,pg] of pvPages){const r=pg.el.getBoundingClientRect();if(r.bottom>=mid){if(n!==pvN){pvN=n;$('pvNum').textContent=`Page ${n} / ${pvPages.size}`;}break;}}
+},{passive:true});
 
 // ---- Marks (highlight / underline / note): drawn over the page and written into the PDF as standard annotations.
 const annKey=()=>curFile?'ann:'+curFile.name+':'+curFile.size:null;
 function loadAnns(){anns=[];try{const k=annKey();if(k)anns=JSON.parse(localStorage.getItem(k)||'[]');}catch{}updAnnCnt();}
 function saveAnns(){try{const k=annKey();if(k)localStorage.setItem(k,JSON.stringify(anns));}catch{}updAnnCnt();}
 function updAnnCnt(){$('annCnt').textContent=anns.length?anns.length:'';}
-function drawAnns(){
-  const box=$('pvAnn');box.textContent='';const g=pageGeo.get(pvN);const gw=g?g.w:0,gh=g?g.h:0;
-  if(!gw)return;
-  for(const a of anns){
-    if(a.page!==pvN)continue;
-    a.rects.forEach((r,k)=>{
-      const d=document.createElement('div'),col=a.color||DEFAULT_C[a.type];d.className=a.type==='underline'?'au':'ah';
-      if(a.type==='underline')d.style.borderBottomColor=rgb(col,1);else d.style.background=rgb(col,0.45);
-      d.style.cssText+=`;left:${r[0]/gw*100}%;top:${r[1]/gh*100}%;width:${(r[2]-r[0])/gw*100}%;height:${(r[3]-r[1])/gh*100}%`;
-      box.append(d);
-      if(k===0&&a.note){const p=document.createElement('div');p.className='pin';p.textContent='📝';p.title=a.note;p.style.cssText=`left:${r[0]/gw*100}%;top:${r[1]/gh*100}%`;box.append(p);}
-    });
+function drawAnns(only){
+  for(const [n,pg] of pvPages){
+    if(only&&n!==only)continue;
+    const box=pg.ann;box.textContent='';const g=pageGeo.get(n);if(!g||!g.w)continue;
+    const gw=g.w,gh=g.h;
+    for(const a of anns){
+      if(a.page!==n)continue;
+      a.rects.forEach((r,k)=>{
+        const d=document.createElement('div'),col=a.color||DEFAULT_C[a.type];d.className=a.type==='underline'?'au':'ah';
+        if(a.type==='underline')d.style.borderBottomColor=rgb(col,1);else d.style.background=rgb(col,0.45);
+        d.style.cssText+=`;left:${r[0]/gw*100}%;top:${r[1]/gh*100}%;width:${(r[2]-r[0])/gw*100}%;height:${(r[3]-r[1])/gh*100}%`;
+        box.append(d);
+        if(k===0&&a.note){const p=document.createElement('div');p.className='pin';p.textContent='📝';p.title=a.note;p.style.cssText=`left:${r[0]/gw*100}%;top:${r[1]/gh*100}%`;box.append(p);}
+      });
+    }
   }
 }
 async function addAnn(type){
   if(!curFile){$('status').textContent='Open a PDF first.';return;}
   if(!sents.length||!sents[annIdx]){$('status').textContent='Tap a sentence on the page first (or play and mark the one being read).';return;}
   const i=annIdx,info=pageInfo(i);
-  if(info.n!==pvN)await showPv(info.n);
+  if(!await buildPages())return;
+  await renderPage(info.n);
   const g=pageGeo.get(info.n);if(!g){$('status').textContent='Cannot locate this sentence on the page.';return;}
   const r=findRange(g,sents[i].t,(sents[i].start-info.start)/Math.max(1,info.end-info.start));
   if(!r){$('status').textContent='Cannot locate this sentence on the page.';return;}
@@ -610,15 +664,15 @@ $('fUndo').onclick=()=>{if(anns.pop()){saveAnns();drawAnns();}};
 $('fSave').onclick=saveAnn;
 $('fPlay').onclick=()=>{if(!playing&&annIdx>=0&&sents[annIdx]){unlockAudio();start(annIdx);}else toggle();};
 // Tap a sentence on the page to select it (for marking); tap empty space to hide / show the controls.
-$('pvWrap').addEventListener('click',e=>{
-  const g=pageGeo.get(pvN),c=$('pvCanvas');
+$('pvPages').addEventListener('click',e=>{
+  const wrap=e.target.closest('.pvwrap'),n=wrap?+wrap.dataset.n:0,g=pageGeo.get(n),c=wrap&&wrap.querySelector('canvas');
   if(g){
     const rc=c.getBoundingClientRect(),x=(e.clientX-rc.left)/rc.width*g.w,y=(e.clientY-rc.top)/rc.height*g.h;
     let hit=-1;for(let k=0;k<g.boxes.length;k++){const b=g.boxes[k],pad=(b[3]-b[1])*0.25;if(x>=b[0]-pad&&x<=b[2]+pad&&y>=b[1]-pad&&y<=b[3]+pad){hit=k;break;}}
     if(hit>=0){
       if(!playing)sents=split($('text').value).map(o=>({start:o.start,end:o.end,t:o.t||$('text').value.slice(o.start,o.end)}));
       for(let i=0;i<sents.length;i++){
-        const info=pageInfo(i);if(info.n!==pvN)continue;
+        const info=pageInfo(i);if(info.n!==n)continue;
         const r=findRange(g,sents[i].t,(sents[i].start-info.start)/Math.max(1,info.end-info.start));
         if(r&&hit>=r[0]&&hit<r[1]){annIdx=i;pvUpdate(i);$('status').textContent='Selected: '+sents[i].t.slice(0,40)+'…';return;}
       }
@@ -705,9 +759,9 @@ $('focus').onchange=e=>{prefs.focus=e.target.checked;applyPrefs();save();};
 function zoomPage(d){
   prefs.zoom=Math.round(Math.max(0.5,Math.min(4,(prefs.zoom||1)+d))*100)/100;save();applyZoom();
   $('status').textContent='Page zoom '+Math.round(prefs.zoom*100)+'%';
-  showPv(pvN).then(()=>pvUpdate(cur)).catch(e=>dbg('page view: '+e.message));
+  const at=pvN;showPv(at).then(()=>pvUpdate(cur)).catch(e=>dbg('page view: '+e.message));   // pages redraw at the new size
 }
-function applyZoom(){$('pvWrap').style.setProperty('--zoom',prefs.zoom||1);}
+function applyZoom(){$('pvPages').style.setProperty('--zoom',prefs.zoom||1);}
 applyZoom();
 $('fm').onclick=()=>{if(pvOn)return zoomPage(-0.25);prefs.size=Math.max(14,prefs.size-2);applyPrefs();save();};
 $('fp').onclick=()=>{if(pvOn)return zoomPage(0.25);prefs.size=Math.min(56,prefs.size+2);applyPrefs();save();};
