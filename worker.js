@@ -21,9 +21,11 @@ async function redirected(input, init) {
       if (!r.ok) throw new Error("Missing voice file part: " + part);
       bufs.push(await r.arrayBuffer());
     }
-    const blob = new Blob(bufs);
-    return new Response(blob, { status: 200, headers: {
-      "Content-Type": "application/octet-stream", "Content-Length": String(blob.size) } });
+    // Join in plain memory: Safari fails on large Blobs ("Blob loading failed").
+    const whole = new Uint8Array(bufs.reduce((n, x) => n + x.byteLength, 0));
+    for (let i = 0, at = 0; i < bufs.length; i++) { whole.set(new Uint8Array(bufs[i]), at); at += bufs[i].byteLength; bufs[i] = null; }
+    return new Response(whole, { status: 200, headers: {
+      "Content-Type": "application/octet-stream", "Content-Length": String(whole.byteLength) } });
   }
   return realFetch(local(rel), init);
 }
