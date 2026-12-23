@@ -18,6 +18,7 @@
   button.main{background:var(--hl);color:var(--hlfg);min-width:96px;font-weight:600}
   label{font-size:14px;display:flex;align-items:center;gap:6px}
   input[type=range]{width:110px}
+  input.num{width:4.6em;font:inherit;font-size:16px;padding:8px 4px;border-radius:8px;border:0;background:var(--bg);color:var(--fg);text-align:center}
   #text,#view{flex:1;overflow:auto;padding:20px max(18px,env(safe-area-inset-left));font-size:var(--size);line-height:1.6;white-space:pre-wrap;word-wrap:break-word}
   #text{width:100%;border:0;outline:0;background:var(--bg);color:var(--fg);resize:none;font-family:inherit}
   #view{display:none}
@@ -62,20 +63,20 @@
     <button class="main" id="play">▶ Play</button>
     <button id="prev">⏮</button><button id="next">⏭</button><button id="stop">■</button>
     <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="pageBtn" title="Show the original PDF pages with the reading position highlighted">Page</button><button id="paste">Paste</button><button id="edit">Edit</button>
-    <label>Speed <input type="range" id="speed" min="0.6" max="4" step="0.1" value="1"><span id="spv">1.0×</span></label>
+    <label>Speed <input type="range" id="speed" min="0.6" max="4" step="0.05" value="1"><input type="number" id="spv" class="num" min="0.6" max="4" step="0.05" inputmode="decimal" title="Type a speed">×</label>
     <select id="voice"><option>af_heart</option></select>
     <select id="voiceKo" title="Korean voice"></select>
     <label title="Use the voices built into this device. Starts instantly, no waiting between sentences."><input type="checkbox" id="sysOn"> Device voice (instant)</label>
     <select id="sysEn" title="Device voice for English" style="max-width:150px" hidden></select>
     <select id="sysKo" title="Device voice for Korean" style="max-width:150px" hidden></select>
-    <button id="fm">A−</button><button id="fp">A+</button>
+    <button id="fm">A−</button><label><input type="number" id="szv" class="num" step="1" inputmode="numeric" title="Type a size"><span id="szu">px</span></label><button id="fp">A+</button>
     <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
     <label><input type="checkbox" id="focus" checked> Dim</label>
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v29</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v30</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -107,7 +108,7 @@ function applyPrefs(){
   const safari=/Safari\//.test(ua)&&!/Chrome|Chromium|CriOS|Edg/.test(ua),edge=/Edg\//.test(ua);
   prefs.hq=typeof prefs.hqChoice==='boolean'?prefs.hqChoice:desktop&&(safari||edge);
   $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;$('ocrForce').checked=prefs.force;$('cpuOn').checked=prefs.cpu;$('hqOn').checked=prefs.hq;
-  $('speed').value=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';
+  $('speed').value=prefs.speed;$('spv').value=prefs.speed;
   au.playbackRate=prefs.speed;
 }
 applyPrefs();
@@ -154,12 +155,13 @@ function layout(){
   $('view').style.display=(!pvOn&&readingOn)?'block':'none';
   document.body.classList.toggle('reading',readingOn);
   $('pageBtn').textContent=pvOn?'Text':'Page';
+  syncSize();
   document.body.classList.toggle('pvmode',pvOn);
 }
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v29';
+const BUILD='v30';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -510,7 +512,7 @@ function renderPage(n){
     pg.el.style.aspectRatio=v1.width+'/'+v1.height;pg.canvas.width=Math.round(vp.width);pg.canvas.height=Math.round(vp.height);
     const task=pg.task=page.render({canvasContext:pg.canvas.getContext('2d'),viewport:vp});
     try{await task.promise;}catch(e){if(e.name==='RenderingCancelledException')return;pg.key=null;throw e;}
-    if(!pageGeo.has(n)){try{pageGeo.set(n,geoFromItems((await page.getTextContent()).items,page));}catch{}}
+    if(!pageGeo.has(n)){try{const items=(await page.getTextContent()).items;if(!pageGeo.has(n))pageGeo.set(n,geoFromItems(items,page));}catch{}}
     drawAnns(n);
   })();
 }
@@ -683,15 +685,29 @@ $('pvPages').addEventListener('click',e=>{
 $('barToggle').onclick=()=>document.body.classList.remove('nobar');
 $('pageBtn').onclick=async()=>{if(!curFile){$('status').textContent='Open a PDF first, then tap Page.';return;}pvOn=!pvOn;layout();if(pvOn){await showPv(cur>=0&&sents[cur]?pageInfo(cur).n:(pageAt[0]?pageAt[0].n:1));if(cur>=0)pvUpdate(cur);}};
 $('pvPrev').onclick=()=>showPv(pvN-1);$('pvNext').onclick=()=>showPv(pvN+1);
+// Remember a finished PDF so re-opening is instant: the text, where each page starts, and (for OCR pages) where the letters are.
+function saveCopy(key){
+  const geo=[...pageGeo].filter(([,g])=>g.src==='ocr').map(([n,g])=>[n,{...g,boxes:g.boxes.map(b=>b.map(Math.round))}]);
+  const data=JSON.stringify({t:$('text').value,pageAt,geo});
+  try{for(const k of Object.keys(localStorage))if(/^pdf3?F?:/.test(k))localStorage.removeItem(k);localStorage.setItem(key,data);}
+  catch{try{for(const k of Object.keys(localStorage))if(/^pdf4/.test(k))localStorage.removeItem(k);localStorage.setItem(key,data);}catch{}}   // too big: just read again next time
+}
 async function loadPdf(file){
   const token=++loadToken;curFile=file;curDoc=null;loadAnns();$('pageBtn').hidden=false;
   pvOn=true;layout();showPv(1).catch(e=>dbg('page view: '+e.message));   // show the original layout by default
-  const cacheKey='pdf3'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
-  try{const hit=localStorage.getItem(cacheKey);if(hit){$('text').value=hit;prefs.text=hit;save();$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
+  const cacheKey='pdf4'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
+  try{const hit=JSON.parse(localStorage.getItem(cacheKey)||'null');
+    if(hit){$('text').value=hit.t;prefs.text=hit.t;save();pageAt=hit.pageAt;pageGeo=new Map(hit.geo);loading=false;waiting=false;
+      $('ocr').textContent='';$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
   if(!pdfjs){pdfjs=await import('./pdfjs/pdf.min.mjs');pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location).href;}
   const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),cMapUrl:new URL('./pdfjs/cmaps/',location).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location).href}).promise;
   $('text').value='';pageAt=[];pageGeo=new Map();loading=true;waiting=false;let usedOcr=false,gotAny=false,skipped=0;
   try{
+    let fontBroken=false;           // one garbled page means the file's letter table is wrong: don't trust any of its Korean
+    for(let n=1;n<=Math.min(6,doc.numPages)&&!fontBroken;n++){
+      const items=(await (await doc.getPage(n)).getTextContent()).items;
+      fontBroken=garbledKo(items.map(it=>it.str).join(''));
+    }
     for(let n=1;n<=doc.numPages;n++){
       if(token!==loadToken)return;                          // a newer file replaced this one
       const page=await doc.getPage(n);
@@ -700,7 +716,7 @@ async function loadPdf(file){
       let t='';for(const it of tc.items){t+=it.str;t+=it.hasEOL?'\n':'';}
       t=clean(t);
       const junk=(t.match(/[\uE000-\uF8FF\uFFFD]/g)||[]).length;   // unmapped glyphs from broken font tables
-      if(prefs.force||letters(t)<20||junk>t.length*0.08||garbledKo(t)){
+      if(prefs.force||letters(t)<20||junk>t.length*0.08||garbledKo(t)||(fontBroken&&/[\uAC00-\uD7A3]{2}/.test(t))){
         if(!prefs.ocr){skipped++;$('ocr').textContent=`Page ${n} of ${doc.numPages} (no text, OCR off)`;continue;}
         usedOcr=true;
         while(playing&&!paused&&n-readingPage()>3){await sleep(500);if(token!==loadToken)return;} // don't outrun the reader
@@ -716,7 +732,7 @@ async function loadPdf(file){
     if(!gotAny)throw new Error(skipped?'This PDF has no selectable text. Turn on "OCR scans" and open it again.':'No readable text found in this PDF.');
     $('ocr').textContent=skipped?`${skipped} scanned page${skipped>1?'s':''} skipped (OCR off)`:(usedOcr?'OCR done':'');
     prefs.text=$('text').value;save();
-    if(!skipped)try{localStorage.setItem(cacheKey,$('text').value);}catch{}   // saved copy so a re-open is instant (only if complete)
+    if(!skipped)saveCopy(cacheKey);   // saved copy so a re-open is instant (only if complete)
     if(!playing)$('status').textContent=file.name.slice(0,30)+' loaded'+(skipped?` (${skipped} page${skipped>1?'s':''} skipped; turn on OCR scans and reopen to include them)`:'');
   }finally{
     if(token===loadToken){loading=false;if(waiting){waiting=false;finish();}}
@@ -736,8 +752,9 @@ $('paste').onclick=async()=>{
 };
 $('view').onclick=e=>{if(e.target===$('view')){document.body.classList.toggle('nobar');return;}const s=e.target.closest('.s');if(s&&playing){paused=false;setPlayLabel('⏸ Pause');playIndex(+s.dataset.i);}};
 function setSpeed(v){
-  prefs.speed=Math.round(Math.max(0.6,Math.min(4,v))*10)/10;au.playbackRate=prefs.speed;   // browsers mute sound above 4x
-  $('speed').value=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';save();
+  if(!Number.isFinite(v)){$('spv').value=prefs.speed;return;}
+  prefs.speed=Math.round(Math.max(0.6,Math.min(4,v))*100)/100;au.playbackRate=prefs.speed;   // browsers mute sound above 4x
+  $('speed').value=prefs.speed;$('spv').value=prefs.speed;save();
 }
 $('speed').oninput=e=>setSpeed(+e.target.value);
 // [ and ] = slower / faster.
@@ -745,7 +762,7 @@ addEventListener('keydown',e=>{
   if((e.code!=='BracketLeft'&&e.code!=='BracketRight')||e.ctrlKey||e.metaKey||e.altKey)return;
   const t=e.target;
   if(t.tagName==='TEXTAREA'||t.isContentEditable)return;
-  e.preventDefault();setSpeed(prefs.speed+(e.code==='BracketRight'?0.2:-0.2));
+  e.preventDefault();setSpeed(prefs.speed+(e.code==='BracketRight'?0.1:-0.1));
 });
 $('voice').onchange=e=>{prefs.voice=e.target.value;save();cache.clear();};
 $('voiceKo').onchange=e=>{prefs.voiceKo=e.target.value;save();cache.clear();};
@@ -756,15 +773,20 @@ $('cpuOn').onchange=e=>{prefs.cpu=e.target.checked;if(prefs.cpu)prefs.hq=prefs.h
 $('ocrForce').onchange=e=>{prefs.force=e.target.checked;if(e.target.checked){prefs.ocr=true;$('ocrOn').checked=true;}save();};
 $('focus').onchange=e=>{prefs.focus=e.target.checked;applyPrefs();save();};
 // A− / A+ : letter size in the text view; page zoom in the original-page view (a PDF's letters can't be resized on their own).
-function zoomPage(d){
-  prefs.zoom=Math.round(Math.max(0.5,Math.min(4,(prefs.zoom||1)+d))*100)/100;save();applyZoom();
-  $('status').textContent='Page zoom '+Math.round(prefs.zoom*100)+'%';
+function setZoom(z){
+  prefs.zoom=Math.round(Math.max(0.3,Math.min(5,z))*100)/100;save();applyZoom();syncSize();
   const at=pvN;showPv(at).then(()=>pvUpdate(cur)).catch(e=>dbg('page view: '+e.message));   // pages redraw at the new size
 }
+function setText(px){prefs.size=Math.round(Math.max(10,Math.min(80,px)));applyPrefs();save();syncSize();}
+function syncSize(){$('szv').value=pvOn?Math.round((prefs.zoom||1)*100):prefs.size;$('szu').textContent=pvOn?'%':'px';}
 function applyZoom(){$('pvPages').style.setProperty('--zoom',prefs.zoom||1);}
 applyZoom();
-$('fm').onclick=()=>{if(pvOn)return zoomPage(-0.25);prefs.size=Math.max(14,prefs.size-2);applyPrefs();save();};
-$('fp').onclick=()=>{if(pvOn)return zoomPage(0.25);prefs.size=Math.min(56,prefs.size+2);applyPrefs();save();};
+$('fm').onclick=()=>pvOn?setZoom((prefs.zoom||1)-0.1):setText(prefs.size-1);
+$('fp').onclick=()=>pvOn?setZoom((prefs.zoom||1)+0.1):setText(prefs.size+1);
+$('szv').onchange=e=>{const v=parseFloat(e.target.value);if(!Number.isFinite(v))return syncSize();if(pvOn)setZoom(v/100);else setText(v);};
+$('spv').onchange=e=>setSpeed(parseFloat(e.target.value));
+for(const id of ['szv','spv']){$(id).onkeydown=e=>{if(e.key==='Enter')e.target.blur();};$(id).onfocus=e=>e.target.select();}
+syncSize();
 $('text').oninput=()=>{prefs.text=$('text').value;save();};
 
 $('voiceKo').innerHTML=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'].map(x=>`<option${x===prefs.voiceKo?' selected':''}>${x}</option>`).join('');
