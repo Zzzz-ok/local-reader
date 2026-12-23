@@ -70,7 +70,7 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v16</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v17</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
@@ -137,7 +137,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v16';
+const BUILD='v17';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -167,23 +167,35 @@ ask({type:'init'}).then(r=>{modelReady=true;$('status').textContent='Voice ready
 const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,l=(t.match(/[A-Za-z]/g)||[]).length;return h>0&&h>=l;};
 let chain=Promise.resolve();  // one synthesis at a time
 let rtfs=[];
+// Both voices pad each clip with 0.3-0.5 s of silence at each end, which sounds like a stall between sentences.
+// Keep just enough for a natural pause.
+function trimWav(buf){
+  const sr=new DataView(buf).getUint32(24,true),d=new Int16Array(buf,44);
+  let a=0,z=d.length-1;while(a<d.length&&Math.abs(d[a])<200)a++;while(z>a&&Math.abs(d[z])<200)z--;
+  if(a>=z)return buf;
+  a=Math.max(0,a-Math.round(sr*0.05));z=Math.min(d.length,z+Math.round(sr*0.18));
+  const out=new Uint8Array(44+(z-a)*2);out.set(new Uint8Array(buf,0,44));out.set(new Uint8Array(buf,44+a*2,(z-a)*2),44);
+  const v=new DataView(out.buffer);v.setUint32(4,out.length-8,true);v.setUint32(40,out.length-44,true);
+  return out.buffer;
+}
 function fetchAudio(i){
   const ko=isKo(sents[i].t),key=i+'|'+(ko?'ko:'+prefs.voiceKo:prefs.voice);
   if(cache.has(key))return cache.get(key);
   const p=(chain=chain.then(async()=>{
+    if(playing&&(i<cur||i>cur+8))throw new Error('skipped');   // the reader jumped elsewhere; don't make them wait for this one
     let r;
     if(ko){await getKo();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voiceKo},koWorker);}
     else r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice});
     rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
     dbg((ko?'ko':'en')+' sentence '+i+': '+r.wav.byteLength+' bytes, peak '+(+r.peak).toFixed(2)+', '+(+r.rtf).toFixed(2)+' rtf');
     if(r.bad||r.peak<0.01)console.warn('Voice produced silence for:',sents[i].t);
-    return URL.createObjectURL(new Blob([r.wav],{type:'audio/wav'}));}));
+    return URL.createObjectURL(new Blob([trimWav(r.wav)],{type:'audio/wav'}));}));
   chain=p.catch(()=>{});
   cache.set(key,p);p.catch(()=>cache.delete(key));
   return p;
 }
 
-function prefetch(i){for(let j=i+1;j<=i+2&&j<sents.length;j++)fetchAudio(j).catch(()=>{});
+function prefetch(i){for(let j=i+1;j<=i+5&&j<sents.length;j++)fetchAudio(j).catch(()=>{});
   if(rtfs.length){const a=rtfs.reduce((x,y)=>x+y)/rtfs.length;$('status').textContent=`${i+1} / ${sents.length} · voice speed ${(1/a).toFixed(1)}× real-time`;}}
 
 async function playIndex(i){
@@ -209,7 +221,8 @@ async function playIndex(i){
     setPlayLabel('▶ Play');playing=false;
   }
 }
-au.onended=()=>{if(playing&&!paused)playIndex(cur+1);};
+au.onended=()=>{if(au.src.startsWith('data:'))return;   // the silent unlock clip, not a sentence
+  if(playing&&!paused)playIndex(cur+1);};
 // Add newly loaded text to the page; if we are reading, extend the reading view too.
 function appendText(t,pageNum){
   const ta=$('text'),sep=ta.value?'\n\n':'',base=ta.value.length+sep.length;
