@@ -61,7 +61,7 @@
     <button class="main" id="play">▶ Play</button>
     <button id="prev">⏮</button><button id="next">⏭</button><button id="stop">■</button>
     <button id="pdf">PDF…</button><input type="file" id="file" accept="application/pdf,.pdf,.txt,text/plain" hidden><button id="pageBtn" title="Show the original PDF pages with the reading position highlighted">Page</button><button id="paste">Paste</button><button id="edit">Edit</button>
-    <label>Speed <input type="range" id="speed" min="0.6" max="2.2" step="0.1" value="1"><span id="spv">1.0×</span></label>
+    <label>Speed <input type="range" id="speed" min="0.6" max="4" step="0.1" value="1"><span id="spv">1.0×</span></label>
     <select id="voice"><option>af_heart</option></select>
     <select id="voiceKo" title="Korean voice"></select>
     <button id="fm">A−</button><button id="fp">A+</button>
@@ -70,7 +70,7 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v18</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v20</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
@@ -137,7 +137,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v18';
+const BUILD='v20';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -293,8 +293,21 @@ addEventListener('keydown',e=>{
   if(pvOn)$('fPlay').click();else toggle();
 });
 $('stop').onclick=stop;
-$('next').onclick=()=>playing&&playIndex(cur+1);
-$('prev').onclick=()=>playing&&playIndex(Math.max(0,cur-1));
+function skip(d){
+  if(!playing)return;
+  paused=false;setPlayLabel('⏸ Pause');            // skipping while paused starts reading again
+  playIndex(Math.max(0,cur+d));
+}
+$('next').onclick=()=>skip(1);
+$('prev').onclick=()=>skip(-1);
+// Left / right arrows = previous / next sentence (not while typing, or on a slider or menu that uses arrows).
+addEventListener('keydown',e=>{
+  if((e.code!=='ArrowLeft'&&e.code!=='ArrowRight')||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  const t=e.target;
+  if(t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable||(t.tagName==='INPUT'&&!['checkbox','radio','button'].includes(t.type))||$('saveDlg').style.display==='flex'||!playing)return;
+  e.preventDefault();
+  skip(e.code==='ArrowRight'?1:-1);
+});
 $('edit').onclick=stop;
 // Chrome/Edge on a computer can hand us a file handle, which lets us write the marks back into the original.
 $('pdf').onclick=async()=>{
@@ -602,7 +615,18 @@ $('paste').onclick=async()=>{
   catch{$('text').focus();$('status').textContent='Long-press the box and choose Paste';}
 };
 $('view').onclick=e=>{if(e.target===$('view')){document.body.classList.toggle('nobar');return;}const s=e.target.closest('.s');if(s&&playing){paused=false;setPlayLabel('⏸ Pause');playIndex(+s.dataset.i);}};
-$('speed').oninput=e=>{prefs.speed=+e.target.value;au.playbackRate=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';save();};
+function setSpeed(v){
+  prefs.speed=Math.round(Math.max(0.6,Math.min(4,v))*10)/10;au.playbackRate=prefs.speed;   // browsers mute sound above 4x
+  $('speed').value=prefs.speed;$('spv').textContent=prefs.speed.toFixed(1)+'×';save();
+}
+$('speed').oninput=e=>setSpeed(+e.target.value);
+// [ and ] = slower / faster.
+addEventListener('keydown',e=>{
+  if((e.code!=='BracketLeft'&&e.code!=='BracketRight')||e.ctrlKey||e.metaKey||e.altKey)return;
+  const t=e.target;
+  if(t.tagName==='TEXTAREA'||t.isContentEditable)return;
+  e.preventDefault();setSpeed(prefs.speed+(e.code==='BracketRight'?0.2:-0.2));
+});
 $('voice').onchange=e=>{prefs.voice=e.target.value;save();cache.clear();};
 $('voiceKo').onchange=e=>{prefs.voiceKo=e.target.value;save();cache.clear();};
 $('theme').onchange=e=>{prefs.theme=e.target.value;applyPrefs();save();};
