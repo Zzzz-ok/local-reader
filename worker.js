@@ -3,9 +3,14 @@
 const HF = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/";
 const realFetch = self.fetch.bind(self);
 // GitHub caps files at 100 MB, so the big GPU model is stored as two parts and joined here.
-const PARTS = { "onnx/model_fp16.onnx": ["onnx/model_fp16.onnx.part1", "onnx/model_fp16.onnx.part2"] };
+const PARTS = { "onnx/model_fp16.onnx": ["onnx/model_fp16.onnx.part1", "onnx/model_fp16.onnx.part2"],
+  "onnx/model.onnx": [1, 2, 3, 4].map((n) => "onnx/model.onnx.part" + n) };
 const local = (rel) => new URL("./model/" + rel, self.location).href;
 self.fetch = async (input, init) => {
+  try { return await redirected(input, init); }
+  catch (e) { self.failedUrl = String(typeof input === "string" ? input : input.url || input).split("/").slice(-2).join("/"); throw e; }
+};
+async function redirected(input, init) {
   const url = typeof input === "string" ? input : input.url;
   if (!url.startsWith(HF)) return realFetch(input, init);
   const rel = url.slice(HF.length).split("?")[0];
@@ -21,7 +26,7 @@ self.fetch = async (input, init) => {
       "Content-Type": "application/octet-stream", "Content-Length": String(blob.size) } });
   }
   return realFetch(local(rel), init);
-};
+}
 
 let tts = null;
 
@@ -31,11 +36,14 @@ async function load() {
   const wantGpu = new URL(self.location).searchParams.get("gpu") !== "0" && self.navigator.gpu;
   const id = "onnx-community/Kokoro-82M-v1.0-ONNX";
   if (wantGpu) {
-    try {  // fast path: GPU, 16-bit model
-      tts = await KokoroTTS.from_pretrained(id, { dtype: "fp16", device: "webgpu" });
+    // "?gpu=32": full 32-bit model, for graphics chips that produce garbled sound with the 16-bit one.
+    const dtype = new URL(self.location).searchParams.get("gpu") === "32" ? "fp32" : "fp16";
+    try {  // fast path: GPU
+      tts = await KokoroTTS.from_pretrained(id, { dtype, device: "webgpu" });
+      self.dtype = dtype;
       self.backend = "webgpu";
       return;
-    } catch (e) { self.gpuError = String(e && e.message || e); console.warn("WebGPU unavailable, using CPU:", e); }
+    } catch (e) { self.gpuError = String(e && e.message || e) + (self.failedUrl ? " (file: " + self.failedUrl + ")" : ""); console.warn("WebGPU unavailable, using CPU:", e); }
   }
   tts = await KokoroTTS.from_pretrained(id, { dtype: "q8", device: "wasm" });
   self.backend = "cpu";
@@ -61,7 +69,7 @@ self.onmessage = async (e) => {
   try {
     if (!ready) ready = load();
     await ready;
-    if (type === "init") { postMessage({ id, ok: true, backend: self.backend, gpuError: self.gpuError }); return; }
+    if (type === "init") { postMessage({ id, ok: true, backend: self.backend, dtype: self.dtype, gpuError: self.gpuError }); return; }
     const t0 = performance.now();
     // The 16-bit GPU model sometimes returns invalid numbers (heard as silence) for a given
     // sentence. The failure is input-specific, so retrying at a slightly different speed fixes it.
