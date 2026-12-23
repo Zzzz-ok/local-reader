@@ -70,7 +70,7 @@
     <label title="Read scanned (image-only) PDF pages with OCR"><input type="checkbox" id="ocrOn" checked> OCR scans</label>
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v21</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v22</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div class="pvwrap" id="pvWrap"><canvas id="pvCanvas"></canvas><div id="pvAnn"></div><div id="pvHl"></div></div></div></div>
@@ -112,7 +112,19 @@ function split(text){
     const re=/[^.!?\n]+[.!?]*["')\]]*\s*|\n+/g;let m;
     while((m=re.exec(text)))out.push({start:m.index,end:m.index+m[0].length});
   }
-  return out.map(o=>({...o,t:text.slice(o.start,o.end).trim()})).filter(o=>o.t&&/[\p{L}\p{N}]/u.test(o.t));
+  // Very long sentences take a long time to voice before anything is heard, so break them at a pause mark or a space.
+  const parts=[];
+  for(const o of out){
+    let a=o.start;
+    while(o.end-a>220){
+      const w=text.slice(a,a+200);let cut=-1;
+      for(const m of w.matchAll(/[,;:)\u2014\u3001]\s+/g))if(m.index>60)cut=m.index+m[0].length;
+      if(cut<0){const k=w.lastIndexOf(' ');cut=k>60?k+1:200;}
+      parts.push({start:a,end:a+cut});a+=cut;
+    }
+    parts.push({start:a,end:o.end});
+  }
+  return parts.map(o=>({...o,t:text.slice(o.start,o.end).trim()})).filter(o=>o.t&&/[\p{L}\p{N}]/u.test(o.t));
 }
 
 function render(text){
@@ -137,7 +149,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v21';
+const BUILD='v22';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -162,7 +174,7 @@ function getKo(){
 }
 function ask(msg,w=worker){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});w.postMessage({id,...msg});});}
 $('status').textContent='Loading voice (first time downloads about 170 MB)…';
-ask({type:'init'}).then(r=>{modelReady=true;$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
+ask({type:'init'}).then(r=>{modelReady=true;dbg('English voice: '+r.backend+(prefs.cpu?' (Safe voice is ON)':'')+(r.gpuError?' | GPU failed: '+r.gpuError.slice(0,160):''));$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
   .catch(e=>{dbg('English voice init: '+e.message);$('status').textContent=e.message;});
 const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,l=(t.match(/[A-Za-z]/g)||[]).length;return h>0&&h>=l;};
 let chain=Promise.resolve();  // one synthesis at a time
@@ -187,7 +199,7 @@ function fetchAudio(i){
     if(ko){await getKo();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voiceKo},koWorker);}
     else r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice});
     rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
-    dbg((ko?'ko':'en')+' sentence '+i+': '+r.wav.byteLength+' bytes, peak '+(+r.peak).toFixed(2)+', '+(+r.rtf).toFixed(2)+' rtf');
+    dbg((ko?'ko':'en')+' sentence '+i+': '+r.wav.byteLength+' bytes, peak '+(+r.peak).toFixed(2)+', '+(+r.rtf).toFixed(2)+' rtf'+(r.tries>1?', '+r.tries+' tries':''));
     if(r.bad||r.peak<0.01)console.warn('Voice produced silence for:',sents[i].t);
     return URL.createObjectURL(new Blob([trimWav(r.wav)],{type:'audio/wav'}));}));
   chain=p.catch(()=>{});

@@ -35,7 +35,7 @@ async function load() {
       tts = await KokoroTTS.from_pretrained(id, { dtype: "fp16", device: "webgpu" });
       self.backend = "webgpu";
       return;
-    } catch (e) { console.warn("WebGPU unavailable, using CPU:", e); }
+    } catch (e) { self.gpuError = String(e && e.message || e); console.warn("WebGPU unavailable, using CPU:", e); }
   }
   tts = await KokoroTTS.from_pretrained(id, { dtype: "q8", device: "wasm" });
   self.backend = "cpu";
@@ -61,7 +61,7 @@ self.onmessage = async (e) => {
   try {
     if (!ready) ready = load();
     await ready;
-    if (type === "init") { postMessage({ id, ok: true, backend: self.backend }); return; }
+    if (type === "init") { postMessage({ id, ok: true, backend: self.backend, gpuError: self.gpuError }); return; }
     const t0 = performance.now();
     // The 16-bit GPU model sometimes returns invalid numbers (heard as silence) for a given
     // sentence. The failure is input-specific, so retrying at a slightly different speed fixes it.
@@ -75,7 +75,7 @@ self.onmessage = async (e) => {
     }
     const wav = toWav(audio.audio, audio.sampling_rate);
     const secs = audio.audio.length / audio.sampling_rate;
-    postMessage({ id, ok: true, wav, bad, peak, backend: self.backend,
+    postMessage({ id, ok: true, wav, bad, peak, tries, backend: self.backend,
       rtf: (performance.now() - t0) / 1000 / secs }, [wav]);
   } catch (err) {
     ready = ready && null;  // allow retry
