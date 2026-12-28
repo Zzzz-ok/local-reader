@@ -76,7 +76,7 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v34</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v35</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -164,7 +164,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v34';
+const BUILD='v35';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -694,7 +694,6 @@ $('fHl').onclick=()=>addAnn('highlight');$('fUl').onclick=()=>addAnn('underline'
 $('fUndo').onclick=()=>{if(anns.pop()){saveAnns();drawAnns();}};
 $('fSave').onclick=saveAnn;
 $('fPlay').onclick=()=>{if(!playing&&annIdx>=0&&sents[annIdx]){unlockAudio();start(annIdx);}else toggle();};
-let lastPick={i:-1,at:0};
 function readFrom(i){
   if(playing){paused=false;setPlayLabel('⏸ Pause');playIndex(i);}else{unlockAudio();start(i);}
 }
@@ -704,24 +703,37 @@ $('text').addEventListener('dblclick',()=>{
   let i=list.findIndex(x=>at<x.end);readFrom(i<0?list.length-1:i);
 });
 // Tap a sentence on the page to select it (for marking); tap empty space to hide / show the controls.
-$('pvPages').addEventListener('click',e=>{
-  const wrap=e.target.closest('.pvwrap'),n=wrap?+wrap.dataset.n:0,g=pageGeo.get(n),c=wrap&&wrap.querySelector('canvas');
-  if(g){
-    const rc=c.getBoundingClientRect(),x=(e.clientX-rc.left)/rc.width*g.w,y=(e.clientY-rc.top)/rc.height*g.h;
-    let hit=-1;for(let k=0;k<g.boxes.length;k++){const b=g.boxes[k],pad=(b[3]-b[1])*0.25;if(x>=b[0]-pad&&x<=b[2]+pad&&y>=b[1]-pad&&y<=b[3]+pad){hit=k;break;}}
-    if(hit>=0){
-      if(!playing)sents=split($('text').value).map(o=>({start:o.start,end:o.end,t:o.t||$('text').value.slice(o.start,o.end)}));
-      for(let i=0;i<sents.length;i++){
-        const info=pageInfo(i);if(info.n!==n)continue;
-        const r=findRange(g,sents[i].t,(sents[i].start-info.start)/Math.max(1,info.end-info.start));
-        if(r&&hit>=r[0]&&hit<r[1]){
-          const twice=lastPick.i===i&&e.timeStamp-lastPick.at<600;lastPick={i,at:e.timeStamp};annIdx=i;
-          if(twice){lastPick={i:-1,at:0};readFrom(i);return;}                  // double click / double tap: read from here
-          pvUpdate(i,true);$('status').textContent='Selected: '+sents[i].t.slice(0,40)+'… (double-click to read from here)';return;}
-      }
-    }
+// One tap: select a sentence, or (on empty space) hide / show the controls. Two quick taps: read from that sentence.
+// The controls wait a moment before moving, and the second tap is matched by screen position, so a layout shift can't spoil it.
+let lastTap={at:0,x:0,y:0,i:-1},barTimer=null;
+function secondTap(e){
+  const again=e.timeStamp-lastTap.at<500&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<45;
+  clearTimeout(barTimer);return again;
+}
+const toggleBarSoon=()=>{barTimer=setTimeout(()=>document.body.classList.toggle('nobar'),450);};
+function sentenceAt(e){
+  const wrap=e.target.closest('.pvwrap'),n=wrap?+wrap.dataset.n:0,g=pageGeo.get(n);if(!g)return -1;
+  const rc=wrap.getBoundingClientRect(),k=rc.width/g.w,x=(e.clientX-rc.left)/k,y=(e.clientY-rc.top)/k;
+  let hit=-1,best=18/k;                                    // a finger may miss the letters by up to 18 screen pixels
+  g.boxes.forEach((b,j)=>{const d=Math.hypot(Math.max(b[0]-x,0,x-b[2]),Math.max(b[1]-y,0,y-b[3]));if(d<best){best=d;hit=j;}});
+  if(hit<0)return -1;
+  if(!playing)sents=split($('text').value).map(o=>({start:o.start,end:o.end,t:o.t||$('text').value.slice(o.start,o.end)}));
+  for(let i=0;i<sents.length;i++){
+    const info=pageInfo(i);if(info.n!==n)continue;
+    const r=findRange(g,sents[i].t,(sents[i].start-info.start)/Math.max(1,info.end-info.start));
+    if(r&&hit>=r[0]&&hit<r[1])return i;
   }
-  document.body.classList.toggle('nobar');
+  return -1;
+}
+$('pvPages').addEventListener('click',e=>{
+  if(secondTap(e)){
+    const i=lastTap.i>=0?lastTap.i:sentenceAt(e);lastTap.at=0;
+    if(i>=0){annIdx=i;readFrom(i);}
+    return;
+  }
+  const i=sentenceAt(e);lastTap={at:e.timeStamp,x:e.clientX,y:e.clientY,i};
+  if(i<0)return toggleBarSoon();
+  annIdx=i;pvUpdate(i,true);$('status').textContent='Selected (tap twice to read)';
 });
 $('barToggle').onclick=()=>document.body.classList.remove('nobar');
 $('pageBtn').onclick=async()=>{if(!curFile){$('status').textContent='Open a PDF first, then tap Page.';return;}pvOn=!pvOn;layout();if(pvOn){await showPv(cur>=0&&sents[cur]?pageInfo(cur).n:(pageAt[0]?pageAt[0].n:1));if(cur>=0)pvUpdate(cur);}};
@@ -792,7 +804,7 @@ $('paste').onclick=async()=>{
   try{const t=await navigator.clipboard.readText();stop();pvOn=false;layout();$('text').value=t;prefs.text=t;save();}
   catch{pvOn=false;layout();$('text').focus();$('status').textContent='Long-press the box and choose Paste';}
 };
-$('view').onclick=e=>{if(e.target===$('view')){document.body.classList.toggle('nobar');return;}const s=e.target.closest('.s');if(s&&playing){paused=false;setPlayLabel('⏸ Pause');playIndex(+s.dataset.i);}};
+$('view').onclick=e=>{if(secondTap(e)){lastTap.at=0;return;}if(e.target===$('view')){lastTap={at:e.timeStamp,x:e.clientX,y:e.clientY,i:-1};toggleBarSoon();return;}const s=e.target.closest('.s');if(s&&playing){paused=false;setPlayLabel('⏸ Pause');playIndex(+s.dataset.i);}};
 function setSpeed(v){
   if(!Number.isFinite(v)){$('spv').value=prefs.speed;return;}
   prefs.speed=Math.round(Math.max(0.6,Math.min(4,v))*100)/100;au.playbackRate=prefs.speed;   // browsers mute sound above 4x
