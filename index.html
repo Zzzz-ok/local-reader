@@ -76,7 +76,7 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v36</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v37</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -164,7 +164,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v36';
+const BUILD='v37';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -433,6 +433,35 @@ async function getOcr(){
   }
   return tess;
 }
+// OCR inside Korean often misreads English capitals ("AI" comes out as "시" or "Al"). The PDF's own text layer has
+// them right even when its Korean is broken, so put them back, matching by position on the page.
+async function fixLatin(data,page,scale){
+  const vp=page.getViewport({scale:1}),found=[];
+  for(const it of (await page.getTextContent()).items){
+    const caps=[...it.str.matchAll(/[A-Z]{2,}/g)];if(!caps.length)continue;
+    const tx=pdfjs.Util.transform(vp.transform,it.transform),fh=Math.hypot(tx[2],tx[3])||it.height||10;
+    const wide=c=>/[\u1100-\u11FF\u3000-\u9FFF\uAC00-\uD7AF]/.test(c)?2:1;
+    const units=str=>[...str].reduce((n,c)=>n+wide(c),0),per=it.width*vp.scale/Math.max(1,units(it.str));
+    for(const m of caps)found.push({t:m[0],x:tx[4]+units(it.str.slice(0,m.index))*per,w:units(m[0])*per,y:tx[5]-fh*0.35});
+  }
+  let text=data.text||'',at=0,fixed=0;
+  for(const w of data.words||[]){
+    const pos=text.indexOf(w.text,at);if(pos<0)continue;
+    const b=w.bbox,x0=b.x0/scale,x1=b.x1/scale,y0=b.y0/scale,y1=b.y1/scale;
+    const hit=found.find(f=>!f.used&&f.y>=y0&&f.y<=y1&&f.x+f.w/2>=x0-2&&f.x+f.w/2<=x1+2);
+    let now=w.text;
+    if(hit){
+      hit.used=true;
+      if(!w.text.includes(hit.t)){
+        if(x1-x0<=hit.w*1.6)now=(w.text.match(/^[‘'"“(\[]*/)[0])+hit.t+(w.text.match(/[.,!?'’”)\]]*$/)[0]);
+        else if(hit.t==='AI')now=w.text.replace(/^([‘'"“(\[]*)(시|Al|A1|AL)/,'$1AI');
+      }
+    }
+    if(now!==w.text){text=text.slice(0,pos)+now+text.slice(pos+w.text.length);w.text=now;fixed++;}
+    at=pos+now.length;
+  }
+  data.text=text;return fixed;
+}
 async function ocrPage(page){
   const v1=page.getViewport({scale:1});
   const scale=Math.max(1,Math.min(3,1600/v1.width));      // ~1600 px wide: good accuracy, bounded memory
@@ -441,6 +470,7 @@ async function ocrPage(page){
   await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
   const {data}=await (await getOcr()).recognize(c);
   c.width=c.height=0;                                       // free the bitmap
+  try{const n=await fixLatin(data,page,scale);if(n)dbg('ocr p'+page.pageNumber+': restored '+n+' English words');}catch(e){dbg('ocr english: '+e.message);}
   try{pageGeo.set(page.pageNumber,geoFromOcr(data.words,page,scale));dbg('ocr words p'+page.pageNumber+': '+(data.words||[]).length);}catch(e){dbg('ocr geometry: '+e.message);}
   return clean(data.text||'');
 }
@@ -755,13 +785,13 @@ $('pvPrev').onclick=()=>showPv(pvN-1);$('pvNext').onclick=()=>showPv(pvN+1);
 function saveCopy(key){
   const geo=[...pageGeo].filter(([,g])=>g.src==='ocr').map(([n,g])=>[n,{...g,boxes:g.boxes.map(b=>b.map(Math.round))}]);
   const data=JSON.stringify({t:$('text').value,pageAt,geo});
-  try{for(const k of Object.keys(localStorage))if(/^pdf3?F?:/.test(k))localStorage.removeItem(k);localStorage.setItem(key,data);}
-  catch{try{for(const k of Object.keys(localStorage))if(/^pdf4/.test(k))localStorage.removeItem(k);localStorage.setItem(key,data);}catch{}}   // too big: just read again next time
+  try{for(const k of Object.keys(localStorage))if(/^pdf[34]?F?:/.test(k))localStorage.removeItem(k);localStorage.setItem(key,data);}
+  catch{try{for(const k of Object.keys(localStorage))if(/^pdf5/.test(k))localStorage.removeItem(k);localStorage.setItem(key,data);}catch{}}   // too big: just read again next time
 }
 async function loadPdf(file){
   const token=++loadToken;curFile=file;curDoc=null;loadAnns();$('pageBtn').hidden=false;
   pvOn=true;layout();showPv(1).catch(e=>dbg('page view: '+e.message));   // show the original layout by default
-  const cacheKey='pdf4'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
+  const cacheKey='pdf5'+(prefs.force?'F':'')+':'+file.name+':'+file.size+':'+file.lastModified;
   try{const hit=JSON.parse(localStorage.getItem(cacheKey)||'null');
     if(hit){$('text').value=hit.t;prefs.text=hit.t;save();pageAt=hit.pageAt;pageGeo=new Map(hit.geo);loading=false;waiting=false;
       $('ocr').textContent='';$('status').textContent=file.name.slice(0,30)+' loaded (saved copy)';return;}}catch{}
