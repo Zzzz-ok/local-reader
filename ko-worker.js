@@ -6,6 +6,10 @@ const realFetch = self.fetch.bind(self);
 const PARTS = { "onnx/latent_denoiser.onnx_data":
   ["onnx/latent_denoiser.onnx_data.part1", "onnx/latent_denoiser.onnx_data.part2"] };
 const local = (rel) => new URL("./model-ko/" + rel, self.location).href;
+// Tell the page how far loading got, so a stall or crash on a phone can be located in the Log.
+let got = 0;
+const step = (s) => postMessage({ progress: s });
+const tally = (name, bytes) => { got += bytes; if (bytes > 1e6) step(`got ${name} (${Math.round(got / 1e6)} MB so far)`); };
 self.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input.url;
   if (!url.startsWith(HF)) return realFetch(input, init);
@@ -16,6 +20,7 @@ self.fetch = async (input, init) => {
       const r = await realFetch(local(part));
       if (!r.ok) throw new Error("Missing Korean voice file part: " + part);
       bufs.push(await r.arrayBuffer());
+      tally(part.split("/").pop(), bufs[bufs.length - 1].byteLength);
     }
     // Join in plain memory: Safari fails on large Blobs ("Blob loading failed").
     const whole = new Uint8Array(bufs.reduce((n, x) => n + x.byteLength, 0));
@@ -23,7 +28,9 @@ self.fetch = async (input, init) => {
     return new Response(whole, { status: 200, headers: {
       "Content-Type": "application/octet-stream", "Content-Length": String(whole.byteLength) } });
   }
-  return realFetch(local(rel), init);
+  const res = await realFetch(local(rel), init);
+  if (res.ok) tally(rel.split("/").pop(), +res.headers.get("Content-Length") || 0);
+  return res;
 };
 
 let tts = null, ready = null;
@@ -32,12 +39,14 @@ async function load() {
   const { pipeline, env } = await import("./vendor/transformers-3.8.1.js");
   env.backends.onnx.wasm.wasmPaths = new URL("./ort/", self.location).href;
   const id = "onnx-community/Supertonic-TTS-2-ONNX";
+  step("program loaded, fetching voice files");
   if (self.navigator.gpu && new URL(self.location).searchParams.get("gpu") !== "0") {
     try {
       tts = await pipeline("text-to-speech", id, { device: "webgpu" });
       self.backend = "webgpu"; return;
-    } catch (e) { console.warn("Korean voice: WebGPU unavailable, using CPU", e); }
+    } catch (e) { console.warn("Korean voice: WebGPU unavailable, using CPU", e); step("graphics chip failed: " + String((e && e.message) || e).slice(0, 160)); }
   }
+  step("starting on the processor");
   tts = await pipeline("text-to-speech", id, { device: "wasm" });
   self.backend = "cpu";
 }
