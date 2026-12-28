@@ -76,7 +76,7 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v32</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v33</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -107,6 +107,8 @@ function applyPrefs(){
   const ua=navigator.userAgent,desktop=!/iPhone|iPad|iPod|Android|Mobile/.test(ua)&&!(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
   const safari=/Safari\//.test(ua)&&!/Chrome|Chromium|CriOS|Edg/.test(ua),edge=/Edg\//.test(ua);
   prefs.hq=typeof prefs.hqChoice==='boolean'?prefs.hqChoice:desktop&&(safari||edge);
+  // Phones and tablets run out of memory or wait for minutes with the downloaded voices, so they start on the built-in one.
+  prefs.sys=typeof prefs.sysChoice==='boolean'?prefs.sysChoice:!desktop&&!!window.speechSynthesis;
   $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;$('ocrForce').checked=prefs.force;$('cpuOn').checked=prefs.cpu;$('hqOn').checked=prefs.hq;
   $('speed').value=prefs.speed;$('spv').value=prefs.speed;
   au.playbackRate=prefs.speed;
@@ -161,7 +163,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v32';
+const BUILD='v33';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -173,7 +175,7 @@ function wire(w,label){
   return w;
 }
 const qs=(()=>{const q=new URLSearchParams(location.search);if(prefs.cpu)q.set('gpu','0');else if(prefs.hq)q.set('gpu','32');const t=q.toString();return t?'?'+t:'';})();
-const worker=wire(new Worker('worker.js'+qs,{type:'module'}),'Voice');
+let worker=null,enReady=null;
 let koWorker=null,koReady=null,koStep='';
 function getKo(){
   if(!koWorker){
@@ -185,10 +187,18 @@ function getKo(){
   }
   return koReady;
 }
-function ask(msg,w=worker){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});w.postMessage({id,...msg});});}
-$('status').textContent='Loading voice (first time downloads about '+(prefs.hq&&!prefs.cpu?330:170)+' MB)…';
-ask({type:'init'}).then(r=>{modelReady=true;dbg('English voice: '+r.backend+(r.dtype?' '+r.dtype:'')+(prefs.cpu?' (Safe voice is ON)':'')+(r.gpuError?' | GPU failed: '+r.gpuError.slice(0,160):''));$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
-  .catch(e=>{dbg('English voice init: '+e.message);$('status').textContent=e.message;});
+function ask(msg,w){return new Promise((res,rej)=>{const id=++wid;pend.set(id,{res,rej});w.postMessage({id,...msg});});}
+// The English voice is only downloaded and started when it is needed (never while the device voice is in use).
+function getEn(){
+  if(!enReady){
+    worker=wire(new Worker('worker.js'+qs,{type:'module'}),'Voice');
+    $('status').textContent='Loading voice (first time downloads about '+(prefs.hq&&!prefs.cpu?330:170)+' MB)…';
+    enReady=ask({type:'init'},worker).then(r=>{modelReady=true;dbg('English voice: '+r.backend+(r.dtype?' '+r.dtype:'')+(prefs.cpu?' (Safe voice is ON)':'')+(r.gpuError?' | GPU failed: '+r.gpuError.slice(0,160):''));$('status').textContent='Voice ready (on this device, '+(r.backend==='webgpu'?'fast GPU mode':'slower CPU mode')+')';})
+      .catch(e=>{dbg('English voice init: '+e.message);$('status').textContent=e.message;worker.terminate();worker=null;enReady=null;throw e;});
+  }
+  return enReady;
+}
+if(prefs.sys)$('status').textContent="Ready: using this device's voice";else getEn().catch(()=>{});
 const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,l=(t.match(/[A-Za-z]/g)||[]).length;return h>0&&h>=l;};
 let chain=Promise.resolve();  // one synthesis at a time
 let rtfs=[];
@@ -210,7 +220,7 @@ function fetchAudio(i){
     if(playing&&(i<cur||i>cur+8))throw new Error('skipped');   // the reader jumped elsewhere; don't make them wait for this one
     let r;
     if(ko){await getKo();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voiceKo},koWorker);}
-    else r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice});
+    else{await getEn();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice},worker);}
     rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
     dbg((ko?'ko':'en')+' sentence '+i+': '+r.wav.byteLength+' bytes, peak '+(+r.peak).toFixed(2)+', '+(+r.rtf).toFixed(2)+' rtf'+(r.tries>1?', '+r.tries+' tries':''));
     if(r.bad||r.peak<0.01)console.warn('Voice produced silence for:',sents[i].t);
@@ -656,7 +666,7 @@ paintPalette();
 paintSys();if(synth)synth.addEventListener('voiceschanged',paintSys);
 addEventListener('pagehide',sysStop);
 const sysRestart=()=>{gen++;au.pause();sysStop();if(playing&&!paused)playIndex(cur);};
-$('sysOn').onchange=e=>{prefs.sys=e.target.checked;save();paintSys();
+$('sysOn').onchange=e=>{prefs.sys=prefs.sysChoice=e.target.checked;if(!prefs.sys)getEn().catch(()=>{});save();paintSys();
   if(paused){paused=false;setPlayLabel('⏸ Pause');}       // the other voice can't resume mid-sentence
   sysRestart();};
 $('sysEn').onchange=e=>{prefs.sysEn=e.target.value;save();sysRestart();};
