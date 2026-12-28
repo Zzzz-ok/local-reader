@@ -76,7 +76,7 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v37</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v38</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -108,8 +108,8 @@ function applyPrefs(){
   const ua=navigator.userAgent,desktop=!/iPhone|iPad|iPod|Android|Mobile/.test(ua)&&!(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
   const safari=/Safari\//.test(ua)&&!/Chrome|Chromium|CriOS|Edg/.test(ua),edge=/Edg\//.test(ua);
   prefs.hq=typeof prefs.hqChoice==='boolean'?prefs.hqChoice:desktop&&(safari||edge);
-  // Phones and tablets run out of memory or wait for minutes with the downloaded voices, so they start on the built-in one.
-  prefs.sys=typeof prefs.sysChoice==='boolean'?prefs.sysChoice:!desktop&&!!window.speechSynthesis;
+  // The downloaded voices are the default everywhere; the device voice is only on if its box was ticked by hand.
+  prefs.sys=prefs.sysChoice===true&&!!window.speechSynthesis;
   $('theme').value=prefs.theme;$('focus').checked=prefs.focus;$('ocrOn').checked=prefs.ocr;$('ocrForce').checked=prefs.force;$('cpuOn').checked=prefs.cpu;$('hqOn').checked=prefs.hq;
   $('speed').value=prefs.speed;$('spv').value=prefs.speed;
   au.playbackRate=prefs.speed;
@@ -164,7 +164,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v37';
+const BUILD='v38';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -179,7 +179,7 @@ const qs=(()=>{const q=new URLSearchParams(location.search);if(prefs.cpu)q.set('
 let worker=null,enReady=null;
 // Phones have little memory: the English voice uses the small processor model there (the graphics one fails to load on iPhone).
 const enQs=isPhone()&&!prefs.hq?(qs.includes('gpu=')?qs:qs?qs+'&gpu=0':'?gpu=0'):qs;
-// Voices load one after another (and OCR waits for them on phones). If the page died while loading one, go back to the built-in voice.
+// Voices load one after another (and OCR waits for them on phones). If the page died while loading one, say so next time.
 let loadGate=Promise.resolve(),voiceLoading=0;
 function loadVoice(name,w){
   const p=loadGate.then(()=>{voiceLoading++;if(isPhone())try{localStorage.setItem('aiLoading',name);}catch{}return ask({type:'init'},w);})
@@ -210,9 +210,9 @@ function getEn(){
 }
 {
   let died=null;try{died=localStorage.getItem('aiLoading');localStorage.removeItem('aiLoading');}catch{}
-  if(died&&isPhone()&&prefs.sysChoice===false){
-    delete prefs.sysChoice;prefs.sys=true;save();dbg('page closed while loading the '+died+' voice; back to the device voice');
-    $('status').textContent=`The ${died} voice didn't finish loading last time, so the device voice is on again.`;
+  if(died&&isPhone()&&!prefs.sys){
+    dbg('page closed while loading the '+died+' voice');
+    $('status').textContent=`The ${died} voice didn't finish loading last time. If it keeps happening, tick "Device voice".`;
   }else if(prefs.sys)$('status').textContent="Ready: using this device's voice";
   else if(isPhone())$('status').textContent='Voices load when first needed';
   else getEn().catch(()=>{});
