@@ -22,6 +22,7 @@
   #text,#view{flex:1;overflow:auto;padding:20px max(18px,env(safe-area-inset-left));font-size:var(--size);line-height:1.6;white-space:pre-wrap;word-wrap:break-word}
   #text{width:100%;border:0;outline:0;background:var(--bg);color:var(--fg);resize:none;font-family:inherit}
   #view{display:none}
+  #view::after{content:'';display:block;height:70vh}
   .s{border-radius:6px;cursor:pointer}
   body.focus.reading .s{color:var(--dim)}
   .s.cur{background:var(--hl);color:var(--hlfg)!important}
@@ -32,7 +33,7 @@
   #pv .pvbody{flex:1;overflow:auto;text-align:center;-webkit-overflow-scrolling:touch}
   .pvwrap{position:relative;width:calc(min(100%,1400px) * var(--zoom,1));margin:0 auto 10px;background:#fff;line-height:0;text-align:left}
   #pv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-  #pvPages{padding-bottom:80px;touch-action:manipulation;user-select:none;-webkit-user-select:none}            /* room so the last lines aren't under the tool bar */
+  #pvPages{padding-bottom:75vh;touch-action:manipulation;user-select:none;-webkit-user-select:none}            /* room so the last lines aren't under the tool bar */
   .pvHl,.pvAnn{position:absolute;inset:0;pointer-events:none}
   .pvAnn div{position:absolute}
   .pvAnn .ah{background:rgba(255,200,0,.45);mix-blend-mode:multiply}
@@ -76,7 +77,7 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v38</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v39</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -164,7 +165,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v38';
+const BUILD='v39';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -291,13 +292,19 @@ function paintSys(){
   }
   $('voice').hidden=$('voiceKo').hidden=prefs.sys;
 }
+// Keep the sentence being read at the top of the reading area (sideways only as much as needed when zoomed in).
+function toTop(box,el){
+  const b=box.getBoundingClientRect(),r=el.getClientRects()[0];if(!r)return;
+  const left=r.left<b.left||r.right>b.left+box.clientWidth?r.left-b.left-12:0;
+  box.scrollBy({top:r.top-b.top-12,left,behavior:'smooth'});
+}
 async function playIndex(i){
   const g=++gen;cur=i;annIdx=i;
   if(i>=sents.length&&loading&&playing){waiting=true;$('status').textContent='Waiting for the next page…';return;}
   if(i<0||i>=sents.length){finish();return;}
   document.querySelectorAll('.s.cur').forEach(e=>e.classList.remove('cur'));
   const el=document.querySelector(`.s[data-i="${i}"]`);
-  if(el){el.classList.add('cur');el.scrollIntoView({block:'center',behavior:'smooth'});}
+  if(el){el.classList.add('cur');toTop($('view'),el);}
   $('status').textContent=`${i+1} / ${sents.length}`;
   if(prefs.sys&&synth){
     au.pause();sysSpeak(i,g);setMedia(sents[i].t);
@@ -615,7 +622,7 @@ async function pvUpdate(i,picked){
     d.style.cssText=`left:${x0/g.w*100}%;top:${y0/g.h*100}%;width:${(x1-x0)/g.w*100}%;height:${(y1-y0)/g.h*100}%`;
     pg.hl.append(d);first=first||d;
   }
-  if(first&&!picked)first.scrollIntoView({block:'center',inline:'nearest',behavior:'smooth'});
+  if(first&&!picked)toTop($('pvBody'),first);
 }
 // Keep the page number up to date while scrolling by hand.
 $('pvBody').addEventListener('scroll',()=>{
