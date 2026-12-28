@@ -76,7 +76,7 @@
     <label title="Use the processor instead of the graphics chip. Slower, but fixes garbled or robotic English voice on some computers. The page reloads."><input type="checkbox" id="cpuOn"> Safe voice (CPU)</label>
     <label title="Use the graphics chip with the full-precision voice model. Try this if the voice sounds garbled. Downloads about 330 MB once; the page reloads."><input type="checkbox" id="hqOn"> GPU high precision</label>
     <label title="Ignore the PDF's own text and read every page with OCR. Use when Korean text comes out as nonsense."><input type="checkbox" id="ocrForce"> Force OCR</label>
-    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v35</span>
+    <span id="ocr" style="font-size:13px;opacity:.7"></span><span id="status"></span> <a href="#" id="logBtn" style="font-size:12px;opacity:.6">Log</a> <span style="font-size:11px;opacity:.4">v36</span>
     <pre id="dbg" style="display:none;white-space:pre-wrap;font-size:11px;max-height:35vh;overflow:auto;margin:6px 0;user-select:text"></pre>
   </div>
   <div id="pv"><div class="pvbar"><button id="pvPrev">◀</button><span id="pvNum"></span><button id="pvNext">▶</button></div><div class="pvbody" id="pvBody"><div id="pvPages"></div></div></div>
@@ -164,7 +164,7 @@ function layout(){
 function showReading(on){readingOn=on;layout();}
 
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('log')||'[]');if(LOG.length)LOG.push('--- page (re)started ---');}catch{}
-const BUILD='v35';
+const BUILD='v36';
 function dbg(m){LOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(LOG.length>80)LOG.shift();try{localStorage.setItem('log',JSON.stringify(LOG));}catch{}const d=document.getElementById('dbg');if(d)d.textContent=LOG.join('\n');}
 addEventListener('error',e=>dbg('error: '+e.message));addEventListener('unhandledrejection',e=>dbg('rejected: '+(e.reason&&e.reason.message||e.reason)));
 dbg('build '+BUILD+' | WebGPU '+(navigator.gpu?'yes':'NO')+' | '+navigator.userAgent.slice(0,90));
@@ -217,7 +217,20 @@ function getEn(){
   else if(isPhone())$('status').textContent='Voices load when first needed';
   else getEn().catch(()=>{});
 }
-const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,l=(t.match(/[A-Za-z]/g)||[]).length;return h>0&&h>=l;};
+// A Korean sentence stays Korean even with long English words in it: compare Hangul letters with English *words*.
+const isKo=t=>{const h=(t.match(/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/g)||[]).length,w=(t.match(/[A-Za-z]+/g)||[]).length;return h>0&&h>=w;};
+// The Korean voices mangle English inside a sentence, so write it in Hangul the way it is said.
+const KO_WORDS={ai:'에이아이',chatgpt:'챗지피티',openai:'오픈에이아이',google:'구글',apple:'애플',microsoft:'마이크로소프트',meta:'메타',amazon:'아마존',nvidia:'엔비디아',
+  claude:'클로드',anthropic:'앤트로픽',gemini:'제미나이',deepmind:'딥마인드',tesla:'테슬라',youtube:'유튜브',facebook:'페이스북',instagram:'인스타그램',twitter:'트위터',github:'깃허브',
+  iphone:'아이폰',ipad:'아이패드',ios:'아이오에스',android:'안드로이드',windows:'윈도우',safari:'사파리',chrome:'크롬',edge:'엣지',internet:'인터넷',online:'온라인',
+  data:'데이터',app:'앱',web:'웹',blog:'블로그',email:'이메일',wifi:'와이파이',nasa:'나사',bluesky:'블루스카이'};
+const KO_ABC='에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이 더블유 엑스 와이 제트'.split(' ');
+const koSay=t=>t.replace(/[A-Za-z]+/g,w=>{
+  if(w==='Al')return '에이아이';                                  // OCR often reads "AI" as "Al"
+  const known=KO_WORDS[w.toLowerCase()];if(known)return known;
+  const caps=w.match(/^([A-Z]{2,6})(s?)$/);                        // LLM, GPTs: say the letters
+  return caps?[...caps[1]].map(c=>KO_ABC[c.charCodeAt(0)-65]).join('')+(caps[2]?'스':''):w;
+});
 let chain=Promise.resolve();  // one synthesis at a time
 let rtfs=[];
 // Both voices pad each clip with 0.3-0.5 s of silence at each end, which sounds like a stall between sentences.
@@ -237,7 +250,7 @@ function fetchAudio(i){
   const p=(chain=chain.then(async()=>{
     if(playing&&(i<cur||i>cur+8))throw new Error('skipped');   // the reader jumped elsewhere; don't make them wait for this one
     let r;
-    if(ko){await getKo();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voiceKo},koWorker);}
+    if(ko){await getKo();r=await ask({type:'speak',text:koSay(sents[i].t),voice:prefs.voiceKo},koWorker);}
     else{await getEn();r=await ask({type:'speak',text:sents[i].t,voice:prefs.voice},worker);}
     rtfs.push(r.rtf);if(rtfs.length>5)rtfs.shift();
     dbg((ko?'ko':'en')+' sentence '+i+': '+r.wav.byteLength+' bytes, peak '+(+r.peak).toFixed(2)+', '+(+r.rtf).toFixed(2)+' rtf'+(r.tries>1?', '+r.tries+' tries':''));
@@ -261,7 +274,7 @@ function sysPick(lang){
 function sysStop(){if(synth)synth.cancel();}
 function sysSpeak(i,g){
   sysStop();
-  const ko=isKo(sents[i].t),u=utter=new SpeechSynthesisUtterance(sents[i].t),v=sysPick(ko?'ko':'en');
+  const ko=isKo(sents[i].t),u=utter=new SpeechSynthesisUtterance(ko?koSay(sents[i].t):sents[i].t),v=sysPick(ko?'ko':'en');
   if(v)u.voice=v;u.lang=v?v.lang:(ko?'ko-KR':'en-US');u.rate=prefs.speed;
   u.onend=()=>{if(g===gen&&playing&&!paused)playIndex(cur+1);};
   u.onerror=e=>{if(g!==gen||e.error==='interrupted'||e.error==='canceled')return;
