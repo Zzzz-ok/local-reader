@@ -5,6 +5,7 @@ const realFetch = self.fetch.bind(self);
 // GitHub caps files at 100 MB, so the largest file is stored as two parts and joined here.
 const PARTS = { "onnx/latent_denoiser.onnx_data":
   ["onnx/latent_denoiser.onnx_data.part1", "onnx/latent_denoiser.onnx_data.part2"] };
+const PART_SIZE = { "onnx/latent_denoiser.onnx_data": 132098880 };
 const local = (rel) => new URL("./model-ko/" + rel, self.location).href;
 // Tell the page how far loading got, so a stall or crash on a phone can be located in the Log.
 let got = 0;
@@ -15,16 +16,18 @@ self.fetch = async (input, init) => {
   if (!url.startsWith(HF)) return realFetch(input, init);
   const rel = url.slice(HF.length).split("?")[0];
   if (PARTS[rel]) {
-    const bufs = [];
+    // Fill one buffer of the final size part by part, so a phone never holds two full copies.
+    // (Also avoids large Blobs, which fail in Safari.)
+    const whole = new Uint8Array(PART_SIZE[rel]);
+    let at = 0;
     for (const part of PARTS[rel]) {
       const r = await realFetch(local(part));
       if (!r.ok) throw new Error("Missing Korean voice file part: " + part);
-      bufs.push(await r.arrayBuffer());
-      tally(part.split("/").pop(), bufs[bufs.length - 1].byteLength);
+      const buf = new Uint8Array(await r.arrayBuffer());
+      whole.set(buf, at); at += buf.length;
+      tally(part.split("/").pop(), buf.length);
     }
-    // Join in plain memory: Safari fails on large Blobs ("Blob loading failed").
-    const whole = new Uint8Array(bufs.reduce((n, x) => n + x.byteLength, 0));
-    for (let i = 0, at = 0; i < bufs.length; i++) { whole.set(new Uint8Array(bufs[i]), at); at += bufs[i].byteLength; bufs[i] = null; }
+    if (at !== whole.length) throw new Error("Korean voice file is incomplete");
     return new Response(whole, { status: 200, headers: {
       "Content-Type": "application/octet-stream", "Content-Length": String(whole.byteLength) } });
   }
